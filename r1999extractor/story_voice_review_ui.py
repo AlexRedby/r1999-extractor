@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -132,8 +133,7 @@ class StoryVoiceReviewDialog(QDialog):
         self.portrait_image = QLabel()
         self.portrait_image.setAccessibleName("Exact game portrait")
         self.portrait_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.portrait_image.setMinimumHeight(150)
-        self.portrait_image.setMaximumHeight(180)
+        self.portrait_image.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.notes = QLineEdit()
         self.notes.setPlaceholderText("Optional decision note")
 
@@ -200,6 +200,7 @@ class StoryVoiceReviewDialog(QDialog):
         content_layout.addLayout(actions)
         content_layout.addLayout(compare)
         content_layout.addWidget(self.status)
+        content_layout.addStretch()
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -443,6 +444,12 @@ class StoryVoiceReviewDialog(QDialog):
                 self.table.setCurrentCell(selected_row, 0)
         finally:
             self.table.blockSignals(False)
+        self.table.setMaximumHeight(
+            self.table.horizontalHeader().sizeHint().height()
+            + self.table.verticalHeader().length()
+            + self.table.horizontalScrollBar().sizeHint().height()
+            + 2 * self.table.frameWidth()
+        )
         self.summary.setText(
             f"Candidates: {len(self.session.candidates)} | Decisions: "
             f"{len(self.session.decisions)} | Pending: {self.session.pending_count} | "
@@ -482,6 +489,7 @@ class StoryVoiceReviewDialog(QDialog):
             )
         self.previous_pending.setEnabled(self.session.pending_count > 0)
         self.next_pending.setEnabled(self.session.pending_count > 0)
+        self.portrait_image.setVisible(candidate is not None)
         if candidate is None:
             self._notes_candidate_key = None
             self._portrait_snapshot = None
@@ -608,7 +616,7 @@ class StoryVoiceReviewDialog(QDialog):
         self.portrait_image.setPixmap(
             pixmap.scaled(
                 204,
-                204,
+                180,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )

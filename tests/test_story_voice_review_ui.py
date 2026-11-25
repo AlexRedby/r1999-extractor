@@ -201,6 +201,32 @@ class StoryVoiceReviewDialogTest(unittest.TestCase):
         self.dialog.table.setCurrentCell(1, 0)
         self.assertEqual(self.dialog.portrait_image.text(), "Exact game portrait is not installed")
 
+    def test_review_layout_follows_filtered_rows_and_portrait(self):
+        dialog = self.dialog
+        portrait = dialog.portrait_image
+        dialog.recommended_only.setChecked(False)
+        self.application.processEvents()
+        self.assertGreaterEqual(
+            portrait.height(), portrait.pixmap().deviceIndependentSize().height()
+        )
+        compare_y = dialog.set_a.y()
+
+        dialog.table.setCurrentCell(1, 0)
+        self.application.processEvents()
+        self.assertEqual(portrait.height(), portrait.sizeHint().height())
+        self.assertLess(portrait.height(), dialog.table.rowHeight(1))
+        self.assertLess(dialog.set_a.y(), compare_y)
+        self.assertEqual(dialog.scroll_area.verticalScrollBar().maximum(), 0)
+
+        dialog.search.setText("no matching candidate")
+        self.application.processEvents()
+        self.assertTrue(portrait.isHidden())
+        dialog.search.clear()
+        dialog.table.setCurrentCell(0, 0)
+        self.application.processEvents()
+        self.assertTrue(portrait.isVisible())
+        self.assertFalse(portrait.pixmap().isNull())
+
     def test_scaled_layout_accessibility_focus_order_and_stop_state(self):
         controls = (
             self.dialog.search,
