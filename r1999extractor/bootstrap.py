@@ -37,6 +37,7 @@ from r1999extractor.settings import get_local_data_directory
 from r1999extractor.source_audio_progress import (
     SourceAudioProgressCallback,
     SourceAudioProgressStream,
+    report_source_audio_progress,
 )
 from r1999extractor.story_audio import StoryAudioResolver, build_audio_registry
 from r1999extractor.story_index import (
@@ -460,6 +461,7 @@ def bootstrap_local_artifacts(
     overlay_path=None,
     game_version="installed",
     progress=None,
+    source_progress: SourceAudioProgressCallback | None = None,
     discovery_logger=None,
 ):
     progress = progress or (lambda _message: None)
@@ -494,10 +496,18 @@ def bootstrap_local_artifacts(
         raise BootstrapError("Unable to find installed story bundle")
 
     progress("Loading encrypted configuration")
+    report_source_audio_progress(source_progress, "configuration", 0, 0)
     language, tables = load_config_directory(config_directory)
     progress("Indexing installed Wwise banks")
+    report_source_audio_progress(source_progress, "banks", 0, 0)
     bank_index_path = output / "english-bank-index.json"
-    bank_index, _path = build_bank_index(game_audio_directory, output=bank_index_path)
+    bank_index, _path = build_bank_index(
+        game_audio_directory,
+        output=bank_index_path,
+        progress=lambda current, total, _bank, _reused: report_source_audio_progress(
+            source_progress, "banks", current, total
+        ),
+    )
     progress("Building local NPC catalog")
     overlay_path = overlay_path or output / default_overlay_path.name
     catalog = build_catalog_document(
@@ -510,7 +520,14 @@ def bootstrap_local_artifacts(
     catalog_path = write_catalog(catalog, output / "npc-catalog.json")
 
     progress("Extracting story and config-only dialogue")
-    lines = extract_story_lines(bundle)
+    report_source_audio_progress(source_progress, "story-assets", 0, 0)
+    lines = extract_story_lines(
+        bundle,
+        progress=lambda current, total, _source: report_source_audio_progress(
+            source_progress, "story-assets", current, total
+        ),
+    )
+    report_source_audio_progress(source_progress, "artifacts", 0, 0)
     lines = enrich_story_sources(lines, language, tables)
     resolver = StoryAudioResolver(build_audio_registry(tables), bank_index)
     lines = resolve_story_audio(lines, resolver)
@@ -570,6 +587,7 @@ def bootstrap_local_artifacts(
     atomic_write_json(output / "narrator-banks.json", narrator_banks, sort_keys=True)
 
     progress("Auditing story source coverage")
+    report_source_audio_progress(source_progress, "artifacts", 0, 0, "publishing")
     audit = audit_story_like_tables(language, tables)
     audit.update({"schema": "r1999.story-source-audit", "schema_version": 1})
     audit_path = atomic_write_json(output / "story-source-audit.json", audit, sort_keys=True)
@@ -637,7 +655,8 @@ def main(arguments=None):
                 data_directory=options.data_directory,
                 overlay_path=options.overlay,
                 game_version=options.game_version,
-                progress=lambda message: print(message),
+                progress=lambda message: print(message, flush=True),
+                source_progress=(SourceAudioProgressStream() if options.progress_stdout else None),
                 discovery_logger=discovery_logger,
             )
         except (BootstrapError, OSError, ValueError) as error:

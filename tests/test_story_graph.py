@@ -176,8 +176,10 @@ class StoryGraphTest(unittest.TestCase):
             "r1999extractor.story_index._load_unity_environment",
             return_value=SimpleNamespace(objects=assets),
         ):
-            lines = extract_story_lines("unused")
+            progress = []
+            lines = extract_story_lines("unused", progress=lambda *event: progress.append(event))
         self.assertEqual([line.sequence for line in lines], [24, 111, 26])
+        self.assertEqual(progress, [(0, 1, ""), (1, 1, "json_story_step_314001")])
         with patch(
             "r1999extractor.story_index._load_unity_environment",
             return_value=SimpleNamespace(objects=assets[:1]),

@@ -356,6 +356,7 @@ def build_bank_index(
     entries = []
     reused_count = 0
     progress = progress or (lambda _current, _total, _bank, _reused: None)
+    progress(0, len(banks), banks[0], False)
     for current, bank in enumerate(banks, start=1):
         source = (
             root
@@ -415,7 +416,7 @@ def main(arguments=None):
         return 1
 
     def progress(current, total, bank, reused):
-        if current == total or current % 100 == 0:
+        if current and (current == total or current % 100 == 0):
             action = "Reused" if reused else "Indexed"
             print(f"{action} {current}/{total}: {bank.name}")
 

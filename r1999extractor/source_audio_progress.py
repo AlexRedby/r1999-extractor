@@ -5,7 +5,10 @@ import sys
 from time import monotonic
 from typing import Callable, Literal, TextIO, TypedDict
 
-SourceAudioStage = Literal["duration", "semantics", "references", "portraits"]
+SourceAudioStage = Literal[
+    "duration", "semantics", "references", "portraits",
+    "configuration", "banks", "story-assets", "artifacts",
+]
 SourceAudioState = Literal["analyzing", "publishing"]
 
 

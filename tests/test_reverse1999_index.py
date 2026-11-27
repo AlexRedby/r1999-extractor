@@ -141,16 +141,18 @@ class Reverse1999BankIndexTest(unittest.TestCase):
             bank = root / "plotvoc_npc522301chapter9.bnk"
             bank.write_bytes(b"bank")
             output = root / "index.json"
-
+            progress = []
             index, result = build_bank_index(
                 root,
                 output=output,
                 inspector=inspector,
+                progress=lambda *event: progress.append(event),
             )
             saved = json.loads(output.read_text(encoding="utf-8"))
 
         self.assertEqual(result, output.resolve())
         self.assertEqual(index["bank_count"], 1)
+        self.assertEqual(progress, [(0, 1, bank.resolve(), False), (1, 1, bank.resolve(), False)])
         self.assertEqual(index["npc_banks"], {"522301": [bank.name]})
         self.assertEqual(index["categories"], {"story-npc": 1})
         self.assertEqual(index["banks"][0]["chapters"], [9])

@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from vntts_artifacts.hashing import text_sha256
@@ -26,6 +27,7 @@ from r1999extractor.story_index import (
     build_story_collections,
     classify_speakable_english,
     extract_hero_story_plot_lines,
+    extract_story_lines,
     parse_story_document,
     resolve_story_audio,
     write_story_index,
@@ -62,6 +64,23 @@ def story_audio_cue(
 
 
 class StoryIndexTest(unittest.TestCase):
+    def test_asset_progress_starts_at_zero_and_does_not_count_failed_parse(self):
+        assets = [
+            SimpleNamespace(
+                type=SimpleNamespace(name="TextAsset"),
+                read=lambda name=name: SimpleNamespace(m_Name=name, m_Script="invalid JSON"),
+            )
+            for name in ("json_story_step_100101", "json_story_group_100101")
+        ]
+        events = []
+        with patch(
+            "r1999extractor.story_index._load_unity_environment",
+            return_value=SimpleNamespace(objects=assets),
+        ):
+            with self.assertRaisesRegex(Reverse1999StoryError, "Invalid JSON"):
+                extract_story_lines("story.dat", progress=lambda *event: events.append(event))
+        self.assertEqual(events, [(0, 1, "")])
+
     def test_resolved_main_story_is_full_without_asr_or_timing_and_survives_short_duration(self):
         line = replace(
             parse_story_document(

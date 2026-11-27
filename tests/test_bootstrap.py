@@ -569,14 +569,26 @@ class BootstrapTest(unittest.TestCase):
             bundle.write_bytes(b"synthetic")
             bank_index = {"version": index_version, "game_audio_directory": str(audio), "banks": []}
             progress = []
+            source_progress = []
+
+            def build_banks(_audio, *, output, progress):
+                progress(0, 1, audio / "voice.bnk", False)
+                progress(1, 1, audio / "voice.bnk", True)
+                return bank_index, output
+
+            def extract_stories(_bundle, *, progress):
+                progress(0, 1, "")
+                progress(1, 1, "json_story_step_100101")
+                return []
+
             with (
                 patch("r1999extractor.bootstrap.load_config_directory", return_value=({}, {})),
                 patch(
                     "r1999extractor.bootstrap.build_bank_index",
-                    return_value=(bank_index, root / "local/reverse1999/english-bank-index.json"),
+                    side_effect=build_banks,
                 ),
                 patch("r1999extractor.bootstrap.find_story_bundle", return_value=bundle),
-                patch("r1999extractor.bootstrap.extract_story_lines", return_value=[]),
+                patch("r1999extractor.bootstrap.extract_story_lines", side_effect=extract_stories),
                 patch("r1999extractor.bootstrap.enrich_story_sources", return_value=[]),
                 patch("r1999extractor.bootstrap.StoryAudioResolver"),
                 patch("r1999extractor.bootstrap.write_story_index") as write_story,
@@ -587,6 +599,7 @@ class BootstrapTest(unittest.TestCase):
                     game_audio_directory=audio,
                     data_directory=root / "local",
                     progress=progress.append,
+                    source_progress=source_progress.append,
                 )
 
         self.assertIn("reverse1999", str(result["catalog"]))
@@ -597,6 +610,21 @@ class BootstrapTest(unittest.TestCase):
         self.assertFalse((root / "local/reverse1999/generation-queue.jsonl").exists())
         self.assertEqual(progress[-1], "Auditing story source coverage")
         self.assertFalse(any("generation" in message.casefold() for message in progress))
+        self.assertEqual(
+            [(event["stage"], event["processed"], event["total"], event["state"])
+             for event in source_progress],
+            [
+                ("configuration", 0, 0, "analyzing"),
+                ("banks", 0, 0, "analyzing"),
+                ("banks", 0, 1, "analyzing"),
+                ("banks", 1, 1, "analyzing"),
+                ("story-assets", 0, 0, "analyzing"),
+                ("story-assets", 0, 1, "analyzing"),
+                ("story-assets", 1, 1, "analyzing"),
+                ("artifacts", 0, 0, "analyzing"),
+                ("artifacts", 0, 0, "publishing"),
+            ],
+        )
 
     def test_cli_reports_source_only_summary(self):
         result = {
@@ -627,6 +655,33 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual(main(["--progress-stdout"]), 0)
             self.assertTrue(callable(build.call_args.kwargs["progress"]))
             self.assertNotIsInstance(build.call_args.kwargs["progress"], SourceAudioProgressStream)
+            self.assertIsInstance(build.call_args.kwargs["source_progress"], SourceAudioProgressStream)
+
+    def test_cli_flushes_phase_and_streams_progress_before_bootstrap_returns(self):
+        stdout = io.StringIO()
+
+        def build(**options):
+            options["progress"]("Indexing installed Wwise banks")
+            flush.assert_called_once()
+            self.assertEqual(stdout.getvalue(), "Indexing installed Wwise banks\n")
+            report_source_audio_progress(options["source_progress"], "banks", 0, 1)
+            self.assertIn("R1999_PROGRESS ", stdout.getvalue())
+            report_source_audio_progress(options["source_progress"], "banks", 1, 1)
+            return {"story_line_count": 1}
+
+        with (
+            patch("r1999extractor.bootstrap.bootstrap_local_artifacts", side_effect=build),
+            patch.object(stdout, "flush", wraps=stdout.flush) as flush,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(["--progress-stdout"]), 0)
+        events = [
+            json.loads(line.removeprefix("R1999_PROGRESS "))
+            for line in stdout.getvalue().splitlines()
+            if line.startswith("R1999_PROGRESS ")
+        ]
+        self.assertEqual([event["processed"] for event in events], [0, 1])
 
     def test_cli_forwards_selected_target_story_index(self):
         target = Path("selected-story-index.jsonl")

@@ -778,6 +778,7 @@ def extract_story_lines(bundle, *, language_index=2, include_non_speakable=False
                 raise Reverse1999StoryError(f"Story bundle repeats asset {asset.m_Name!r}")
             group_assets[asset.m_Name] = asset
     story_assets.sort(key=lambda asset: asset.m_Name)
+    progress(0, len(story_assets), "")
     for current, asset in enumerate(story_assets, start=1):
         try:
             document = json.loads(asset.m_Script.lstrip("\ufeff"))
