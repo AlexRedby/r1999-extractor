@@ -44,13 +44,6 @@ none can approve a clip, merge portraits or create a manifest entry.
 
 ## Checksum-bound human decisions
 
-The report-driven Qt interface shows the expected transcript, adjacent story
-context, portrait, bank, media ID, current technical evidence and missing-source
-coverage counts for both the character and exact portrait. It supports Play,
-Accept, Reject and Uncertain, keyboard navigation and retained A/B candidates.
-Its fixed controls do not move during playback, the table cannot enter cell
-editing, and playback uses checksum-verified bytes held in memory.
-
 Decisions belong in a versioned review document that binds the candidate report
 SHA-256 and every selected reference SHA-256. Reopening an unchanged report is
 idempotent. Changed report or WAV bytes invalidate only affected decisions.
@@ -63,8 +56,7 @@ an adjacent `review.json`. The document is atomically written. Legacy v1
 reviews deliberately fail closed on any report change. Review v2 carries a
 decision to a regenerated report only when the candidate key and exact WAV
 SHA-256 remain identical; changed or removed candidates are retained separately
-as invalidated evidence. `r1999-story-voice-review-ui` is the interactive view
-over the same authority and never edits the candidate report or WAVs.
+as invalidated evidence. The command never edits the candidate report or WAVs.
 
 Coverage counts mean speakable story-index lines for the exact character whose
 source audio is not currently available. The portrait count is the strict

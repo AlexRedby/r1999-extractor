@@ -35,29 +35,3 @@ jobs:
 
       - name: Verify repository boundary
         run: uv run --frozen r1999-repository-guard
-
-  ui:
-    needs: core
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      QT_QPA_PLATFORM: offscreen
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v9.0.0
-        with:
-          python-version: "3.11"
-
-      - name: Install Qt runtime libraries
-        run: >-
-          sudo apt-get update &&
-          sudo apt-get install --yes libegl1 libgl1 libpulse0
-
-      - name: Install locked UI dependencies
-        run: uv sync --extra ui --frozen
-
-      - name: Run tests with Qt dependencies
-        run: uv run --frozen --extra ui python scripts/run_ci_unittests.py discover -s tests

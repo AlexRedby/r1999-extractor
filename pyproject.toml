@@ -17,9 +17,6 @@ dependencies = [
     "vntts-artifacts[audio]",
 ]
 
-[project.optional-dependencies]
-ui = ["PySide6==6.10.1"]
-
 [dependency-groups]
 dev = ["ruff==0.16.2"]
 
@@ -34,7 +31,6 @@ r1999-voice-import = "r1999extractor.reverse1999_voice_import:main"
 r1999-playable-voice-index = "r1999extractor.playable_voice:main"
 r1999-story-voice-candidates = "r1999extractor.story_voice_candidates:main"
 r1999-story-voice-review = "r1999extractor.story_voice_review:main"
-r1999-story-voice-review-ui = "r1999extractor.entrypoints:story_voice_review_main"
 r1999-story-voice-evidence = "r1999extractor.story_voice_evidence:main"
 r1999-bank-index = "r1999extractor.reverse1999_index:main"
 r1999-config-index = "r1999extractor.reverse1999_config:main"

@@ -62,15 +62,6 @@ This creates the locked headless/source-only environment. It does not install
 speech models, a playback runtime, or Qt. Run commands through `uv run`, for
 example `uv run r1999-bootstrap`.
 
-Install Qt only for local Character Story reference review:
-
-```bash
-uv sync --group dev --extra ui
-```
-
-`r1999-story-voice-review-ui` loads Qt lazily and explains the optional extra
-when it is absent. Source extraction remains usable without it.
-
 ## Source-only artifact boundary
 
 Source-owned outputs contain game facts only: story structure and text,
@@ -258,44 +249,19 @@ changed WAV fails closed. Review v2 carries unchanged candidate decisions to a
 regenerated report by exact candidate/reference identity and archives changed
 candidates as invalidated evidence.
 
-For the report-driven Qt workflow, install the UI extra and open the same
-immutable report:
-
-```bash
-uv sync --extra ui
-uv run r1999-story-voice-review-ui /path/to/candidates/report.json
-
-# Render exact locally extracted game portraits beside the selected candidate.
-uv run r1999-story-voice-review-ui /path/to/candidates/report.json \
-  --portrait-directory /path/to/exact-story-portraits
-```
-
-The fixed action row supports Play, Accept, Reject, Uncertain and previous/next
-pending navigation. `Space` plays, `Ctrl+Enter` accepts, `Ctrl+Backspace`
-rejects, `Ctrl+Shift+Enter` marks uncertain, and `Alt+Left` / `Alt+Right`
-navigate pending candidates. The table is read-only, so decision shortcuts do
-not start cell editing. A/B slots can retain and replay two candidates while
-the active filters change. When `--portrait-directory` is supplied, the UI
-loads only the exact safe filename from the candidate portrait identity, keeps
-the displayed pixels and SHA-256 snapshot together, and refuses a decision if
-the file changes after display. Missing exact sprites use a truthful placeholder
-rather than a similarly named portrait.
-
-Generate an optional advisory sidecar before opening the UI:
+Generate an optional advisory evidence sidecar:
 
 ```bash
 uv run r1999-story-voice-evidence /path/to/candidates/report.json \
   --whisper-model /path/to/an-existing-local-whisper-model \
   --speaker-model /path/to/an-existing-local-wavlm-xvector-model
-uv run r1999-story-voice-review-ui /path/to/candidates/report.json
 ```
 
 No model is downloaded. Whisper records exact-transcript similarity and word
 error rate; PCM heuristics record activity/noise risk; WavLM, when supplied,
 records within-clip segment consistency and exact character/portrait/bank group
-outliers. The UI prioritizes obvious non-speech and outlier risks but never
-turns any automatic result into speaker approval. Omit either model to leave
-that evidence explicitly `not-run`.
+outliers. Evidence remains advisory and never turns an automatic result into
+speaker approval. Omit either model to leave that evidence explicitly `not-run`.
 
 If extraction artifacts were created while these tools lived in VNTTS, copy
 them into the extractor application-data directory without deleting or
@@ -314,6 +280,3 @@ uv run ruff check .
 uv run python -m unittest discover -s tests
 uv run r1999-repository-guard
 ```
-
-Without the `ui` extra, Character Story review UI tests are skipped. CI installs
-the extra and runs those UI tests separately.

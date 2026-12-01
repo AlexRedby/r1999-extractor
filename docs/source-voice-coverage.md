@@ -286,9 +286,7 @@ all 7,018 installed iOS bundles recovered 11 of the 12 exact portrait sprites:
 all nine Aderyn identities (`314601`, `314617`, `314619`, `314622`, `314623`,
 `314625`, `533704`, `533705`, `533706`) and both Mrs. Owen identities (`637901`,
 `637913`). Hotelier `505401` is absent from the installed Sprite inventory and
-must display the missing-asset placeholder. The review UI accepts an explicit
-portrait directory, renders the selected exact PNG, and rechecks its snapshot
-before persisting a decision; portrait pixels remain supporting identity
+has no available exact portrait. Portrait pixels remain supporting identity
 evidence and never replace the report's checksum-bound candidate key.
 The 11 recovered PNGs were copied without replacement to
 `reverse1999/story-voice-portraits/character-story-20260818` in extractor
