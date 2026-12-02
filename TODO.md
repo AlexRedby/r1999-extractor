@@ -29,13 +29,6 @@ in project documentation.
       archive extraction retains the records. Do not promote them to game starts
       or add edges without an explicit supported manual-anchor contract.
 
-## Core test environment
-
-- [ ] Declare the test dependency needed by source-audio semantics tests: a clean
-      `uv sync --locked` environment lacks `scipy`, so seven test cases error
-      before testing resampling. Keep optional ASR runtime dependencies separate
-      from the story extraction dependency set.
-
 ## Source voice coverage
 
 - [ ] Add or explicitly assign references for the remaining 51 patch 3.7 lines

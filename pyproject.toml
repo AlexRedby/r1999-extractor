@@ -18,7 +18,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["ruff==0.16.2"]
+dev = [
+    "ruff==0.16.2",
+    "scipy>=1.17.1",
+]
 
 [project.scripts]
 r1999-story-index = "r1999extractor.story_index:main"

@@ -611,8 +611,10 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(progress[-1], "Auditing story source coverage")
         self.assertFalse(any("generation" in message.casefold() for message in progress))
         self.assertEqual(
-            [(event["stage"], event["processed"], event["total"], event["state"])
-             for event in source_progress],
+            [
+                (event["stage"], event["processed"], event["total"], event["state"])
+                for event in source_progress
+            ],
             [
                 ("configuration", 0, 0, "analyzing"),
                 ("banks", 0, 0, "analyzing"),
@@ -655,7 +657,9 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual(main(["--progress-stdout"]), 0)
             self.assertTrue(callable(build.call_args.kwargs["progress"]))
             self.assertNotIsInstance(build.call_args.kwargs["progress"], SourceAudioProgressStream)
-            self.assertIsInstance(build.call_args.kwargs["source_progress"], SourceAudioProgressStream)
+            self.assertIsInstance(
+                build.call_args.kwargs["source_progress"], SourceAudioProgressStream
+            )
 
     def test_cli_flushes_phase_and_streams_progress_before_bootstrap_returns(self):
         stdout = io.StringIO()

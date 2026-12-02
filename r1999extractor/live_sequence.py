@@ -350,8 +350,7 @@ def _localized(payload, index, language_index):
 
 def _is_silent_text(text):
     return bool(text.strip()) and all(
-        character.isspace()
-        or (category(character)[0] in "PS" and character not in "\ufffc\ufffd")
+        character.isspace() or (category(character)[0] in "PS" and character not in "\ufffc\ufffd")
         for character in text
     )
 

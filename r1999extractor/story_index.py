@@ -622,9 +622,7 @@ def extract_hero_story_plot_lines(language, tables, *, include_non_speakable=Fal
         text = _language_text(language, row[5])
         if not text:
             continue
-        text = hero_story_link_pattern.sub(
-            lambda match: link_titles.get(match[1], match[0]), text
-        )
+        text = hero_story_link_pattern.sub(lambda match: link_titles.get(match[1], match[0]), text)
         speakable, filter_reason = classify_speakable_english(text, str(group_id))
         if not speakable and not include_non_speakable:
             continue
