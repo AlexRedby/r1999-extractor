@@ -1,5 +1,6 @@
 import struct
 import unittest
+from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
@@ -11,6 +12,7 @@ from r1999extractor.wwise import (
     WwiseActionReference,
     WwiseBankError,
     WwiseEventRoute,
+    _inspect_bank_stream,
     convert_audio,
     extract_bank,
     extract_embedded_media,
@@ -76,6 +78,26 @@ def make_routed_bank(*, bank_version=154, stream_type=0):
 
 
 class WwiseBankTest(unittest.TestCase):
+    def test_inventory_seeks_past_audio_and_reads_following_sections(self):
+        media = b"audio" * 10000
+        packed = make_bank((17, media))
+        start, end = len(packed) - len(media), len(packed)
+
+        class MetadataOnly(BytesIO):
+            def read(self, size=-1):
+                position = self.tell()
+                if position < end and (size < 0 or position + size > start):
+                    raise AssertionError("inventory read the embedded audio")
+                return super().read(size)
+
+        tail = b"BKHD" + struct.pack("<II", 4, 154)
+        summary = _inspect_bank_stream(MetadataOnly(packed + tail + bytes(32)))
+        self.assertEqual(summary.bank_version, 154)
+        self.assertEqual(summary.media_ids, (17,))
+        self.assertEqual(summary.embedded_media_bytes, len(media))
+        with self.assertRaisesRegex(WwiseBankError, "DATA section is truncated"):
+            inspect_bank_data(packed[:-1])
+
     def test_extracts_embedded_media_with_ids_and_bytes(self):
         first = b"RIFF-first"
         second = b"RIFF-second"

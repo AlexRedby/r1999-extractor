@@ -1,6 +1,6 @@
 import json
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -64,6 +64,37 @@ def story_audio_cue(
 
 
 class StoryIndexTest(unittest.TestCase):
+    def test_export_preserves_dataclass_fields_without_mutating_source_cues(self):
+        line = parse_story_document(
+            [
+                "title",
+                "",
+                [[1, "step", payload("A", "Bang!"), None, None, [story_audio_cue(501787)]]],
+            ],
+            "json_story_step_1001",
+        )[0]
+        cue = replace(
+            line.story_audio_cues[0],
+            audio_status="configured_unavailable",
+            source_media_ids=(42, 43),
+            available_media_ids=(43,),
+        )
+        line = replace(line, story_audio_cues=(cue,), source_media_ids=(7, 8))
+        original = asdict(line)
+        expected = asdict(line)
+        expected.pop("source_audio_cue_index")
+        expected.pop("source_audio_wait_seconds")
+        expected["source_audio_status"] = "unknown"
+        expected["source_audio_id"] = line.source_voice_id
+        expected["story_audio_cues"] = [{**asdict(cue), "source_audio_status": "unavailable"}]
+
+        with TemporaryDirectory() as directory:
+            output = write_story_index([line], Path(directory) / "story.jsonl")
+            row = output.read_text(encoding="utf-8").splitlines()[1]
+
+        self.assertEqual(row, json.dumps(expected, ensure_ascii=False, sort_keys=True))
+        self.assertEqual(asdict(line), original)
+
     def test_asset_progress_starts_at_zero_and_does_not_count_failed_parse(self):
         assets = [
             SimpleNamespace(

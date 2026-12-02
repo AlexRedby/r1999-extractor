@@ -5,7 +5,7 @@ import logging
 import re
 import sys
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -890,7 +890,7 @@ def resolve_story_audio(lines, resolver, *, duration_probe=None, duration_chapte
             "source_audio_status": source_audio_status_by_extractor_status.get(resolution.status),
             "story_audio_cues": [
                 {
-                    **asdict(cue),
+                    **{field.name: getattr(cue, field.name) for field in fields(cue)},
                     "source_audio_status": source_audio_status_by_extractor_status.get(
                         cue.audio_status
                     ),
@@ -1049,7 +1049,8 @@ def write_story_index(lines, output=default_output, *, bundle=None):
         metadata["collections"] = collections
     records = []
     for line in lines:
-        record = asdict(line)
+        # Story fields are immutable; cues are converted separately below.
+        record = {field.name: getattr(line, field.name) for field in fields(line)}
         for key in ("source_audio_cue_index", "source_audio_wait_seconds"):
             if record[key] is None:
                 record.pop(key)
@@ -1060,7 +1061,7 @@ def write_story_index(lines, output=default_output, *, bundle=None):
         record["source_audio_id"] = line.source_voice_id
         record["story_audio_cues"] = []
         for cue in line.story_audio_cues:
-            cue_record = asdict(cue)
+            cue_record = {field.name: getattr(cue, field.name) for field in fields(cue)}
             cue_record["source_audio_status"] = source_audio_status_by_extractor_status.get(
                 cue.audio_status,
                 "unknown",

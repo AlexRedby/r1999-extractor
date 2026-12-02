@@ -1,7 +1,9 @@
+import os
 import shutil
 import struct
 import subprocess
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 
@@ -278,21 +280,38 @@ def parse_hirc_event_routes(payload, bank_version):
 
 
 def inspect_bank_data(bank_data):
+    with BytesIO(bank_data) as stream:
+        return _inspect_bank_stream(stream)
+
+
+def _inspect_bank_stream(stream):
+    length = stream.seek(0, os.SEEK_END)
+
+    def read_at(offset, size):
+        stream.seek(offset)
+        data = stream.read(size)
+        if len(data) != size:
+            raise WwiseBankError("Wwise bank was truncated during inspection")
+        return data
+
     sections = []
     section_locations = {}
     offset = 0
-    while offset + 8 <= len(bank_data):
-        tag_bytes = bank_data[offset : offset + 4]
-        if tag_bytes == b"\0\0\0\0" and not any(bank_data[offset:]):
+    while offset + 8 <= length:
+        header = read_at(offset, 8)
+        tag_bytes = header[:4]
+        if header == bytes(8) and not any(
+            any(block) for block in iter(lambda: stream.read(65536), b"")
+        ):
             break
         try:
             tag = tag_bytes.decode("ascii")
         except UnicodeDecodeError as error:
             raise WwiseBankError(f"Invalid Wwise section at offset {offset}") from error
-        size = struct.unpack_from("<I", bank_data, offset + 4)[0]
+        size = struct.unpack_from("<I", header, 4)[0]
         payload_offset = offset + 8
         end = payload_offset + size
-        if end > len(bank_data):
+        if end > length:
             raise WwiseBankError(f"Wwise {tag} section is truncated")
         sections.append(tag)
         section_locations[tag] = (payload_offset, size)
@@ -304,7 +323,7 @@ def inspect_bank_data(bank_data):
     bank_version = None
     bkhd = section_locations.get("BKHD")
     if bkhd is not None and bkhd[1] >= 4:
-        bank_version = struct.unpack_from("<I", bank_data, bkhd[0])[0]
+        bank_version = struct.unpack("<I", read_at(bkhd[0], 4))[0]
 
     hirc_object_count = None
     event_routes = ()
@@ -312,11 +331,9 @@ def inspect_bank_data(bank_data):
     if hirc is not None:
         if hirc[1] < 4:
             raise WwiseBankError("Wwise bank has an invalid HIRC section")
-        hirc_object_count = struct.unpack_from("<I", bank_data, hirc[0])[0]
-        event_routes = parse_hirc_event_routes(
-            bank_data[hirc[0] : hirc[0] + hirc[1]],
-            bank_version,
-        )
+        payload = read_at(*hirc)
+        hirc_object_count = struct.unpack_from("<I", payload)[0]
+        event_routes = parse_hirc_event_routes(payload, bank_version)
 
     media_ids = []
     embedded_media_bytes = 0
@@ -329,10 +346,9 @@ def inspect_bank_data(bank_data):
         if data is None:
             raise WwiseBankError("Wwise bank does not contain a DATA section")
         _data_offset, data_size = data
-        for entry_offset in range(didx_offset, didx_offset + didx_size, 12):
-            media_id, relative_offset, media_size = struct.unpack_from(
-                "<III", bank_data, entry_offset
-            )
+        for media_id, relative_offset, media_size in struct.iter_unpack(
+            "<III", read_at(didx_offset, didx_size)
+        ):
             if relative_offset + media_size > data_size:
                 raise WwiseBankError(f"Embedded media {media_id} is out of bounds")
             media_ids.append(media_id)
@@ -352,7 +368,13 @@ def inspect_bank(bank):
     bank = Path(bank).expanduser().resolve()
     if not bank.is_file():
         raise WwiseBankError(f"Wwise bank does not exist: {bank}")
-    return inspect_bank_data(bank.read_bytes())
+    with bank.open("rb") as stream:
+        initial = os.fstat(stream.fileno())
+        summary = _inspect_bank_stream(stream)
+        current = os.fstat(stream.fileno())
+        if (initial.st_size, initial.st_mtime_ns) != (current.st_size, current.st_mtime_ns):
+            raise WwiseBankError("Wwise bank changed during inspection")
+        return summary
 
 
 def extract_embedded_media(bank_data):
