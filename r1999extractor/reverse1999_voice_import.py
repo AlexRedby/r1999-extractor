@@ -17,6 +17,7 @@ from vntts_artifacts.voice_manifest import (
 )
 
 from r1999extractor.cli import cli_error
+from r1999extractor.player_voice_cache import REFERENCE_DECODE_VERSION as REFERENCE_DECODE_VERSION
 from r1999extractor.reverse1999_aliases import aliases_for_character
 from r1999extractor.reverse1999_catalog import (
     Reverse1999CatalogError,
@@ -38,7 +39,6 @@ from r1999extractor.wwise import (
 
 project_root = Path(__file__).resolve().parents[1]
 default_output = get_local_data_directory() / "voice-packs" / "reverse1999"
-REFERENCE_DECODE_VERSION = 2
 
 
 class GameVoiceImportError(RuntimeError):

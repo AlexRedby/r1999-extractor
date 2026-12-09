@@ -24,6 +24,10 @@ from r1999extractor.playable_voice import (
     resolve_story_index_path,
     validate_bank_index_document,
 )
+from r1999extractor.player_voice_cache import (
+    CANDIDATE_ADMISSION_POLICY_VERSION,
+    REFERENCE_ADMISSION_POLICIES,
+)
 from r1999extractor.reverse1999_index import Reverse1999IndexError, bank_source_path
 from r1999extractor.reverse1999_index import default_output as default_bank_index
 from r1999extractor.reverse1999_voice_import import (
@@ -59,8 +63,6 @@ from r1999extractor.wwise import (
 REPORT_SCHEMA = "r1999.story-voice-reference-candidates"
 REPORT_VERSION = 2
 SUPPORTED_REPORT_VERSIONS = frozenset({1, REPORT_VERSION})
-CANDIDATE_ADMISSION_POLICY_VERSION = 3
-REFERENCE_ADMISSION_POLICIES = ("transcript-bound", "audio-only")
 
 STORY_LINE_ROUTE = "story_line_route"
 EXACT_BANK_UNROUTED_MEDIA = "exact_bank_unrouted_media"

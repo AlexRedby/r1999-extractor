@@ -17,6 +17,7 @@ from r1999extractor.bootstrap import (
     main,
     prepare_player_voice_candidates,
 )
+from r1999extractor.player_voice_cache import player_voice_cache
 from r1999extractor.reverse1999_index import index_version
 from r1999extractor.source_audio_progress import (
     SourceAudioProgressStream,
@@ -841,9 +842,7 @@ class BootstrapTest(unittest.TestCase):
             ):
                 events = []
                 self.assertIsNone(
-                    prepare_player_voice_candidates(
-                        roles=("Hero",), data_directory=root, cached_only=True
-                    )
+                    player_voice_cache(roles=("Hero",), data_directory=root).existing_manifest()
                 )
                 self.assertFalse((output / "voice-candidates").exists())
                 first = prepare_player_voice_candidates(
@@ -860,9 +859,7 @@ class BootstrapTest(unittest.TestCase):
                 second = prepare_player_voice_candidates(roles=("Hero",), data_directory=root)
                 self.assertEqual(builds, [("Hero",)])
                 self.assertEqual(
-                    prepare_player_voice_candidates(
-                        roles=("Hero",), data_directory=root, cached_only=True
-                    ),
+                    player_voice_cache(roles=("Hero",), data_directory=root).existing_manifest(),
                     first,
                 )
                 audio_only = prepare_player_voice_candidates(
@@ -892,12 +889,11 @@ class BootstrapTest(unittest.TestCase):
                 )
                 audio_only.write_text(json.dumps(stale_audio_only))
                 self.assertIsNone(
-                    prepare_player_voice_candidates(
+                    player_voice_cache(
                         roles=("Hero",),
                         data_directory=root,
                         reference_admission_policy="audio-only",
-                        cached_only=True,
-                    )
+                    ).existing_manifest()
                 )
                 self.assertEqual(json.loads(audio_only.read_text()), stale_audio_only)
                 self.assertEqual(
@@ -933,16 +929,20 @@ class BootstrapTest(unittest.TestCase):
                         ]
                         self.assertIs(type(refreshed_version), int)
                         self.assertEqual(refreshed_version, 7)
-                with patch("r1999extractor.bootstrap.REFERENCE_DECODE_VERSION", 3):
+                with patch("r1999extractor.player_voice_cache.REFERENCE_DECODE_VERSION", 3):
                     new_policy = prepare_player_voice_candidates(
                         roles=("Hero",), data_directory=root
                     )
-                with patch("r1999extractor.bootstrap.PLAYER_VOICE_CANDIDATE_CATALOG_VERSION", 8):
+                with patch(
+                    "r1999extractor.player_voice_cache.PLAYER_VOICE_CANDIDATE_CATALOG_VERSION", 8
+                ):
                     new_catalog = prepare_player_voice_candidates(
                         roles=("Hero",), data_directory=root
                     )
                 with (
-                    patch("r1999extractor.bootstrap.CANDIDATE_ADMISSION_POLICY_VERSION", 4),
+                    patch(
+                        "r1999extractor.player_voice_cache.CANDIDATE_ADMISSION_POLICY_VERSION", 4
+                    ),
                     patch(f"{__name__}.CANDIDATE_ADMISSION_POLICY_VERSION", 4),
                 ):
                     new_admission = prepare_player_voice_candidates(
@@ -952,9 +952,7 @@ class BootstrapTest(unittest.TestCase):
                     '{"rebuilt":true}', encoding="utf-8"
                 )
                 self.assertIsNone(
-                    prepare_player_voice_candidates(
-                        roles=("Hero",), data_directory=root, cached_only=True
-                    )
+                    player_voice_cache(roles=("Hero",), data_directory=root).existing_manifest()
                 )
                 new_index = prepare_player_voice_candidates(roles=("Hero",), data_directory=root)
                 self.assertNotEqual(first, new_policy)

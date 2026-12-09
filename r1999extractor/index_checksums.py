@@ -54,6 +54,9 @@ def _regular_binary(path):
 
 def index_sha256(path):
     path = Path(path)
+    if path.is_symlink():
+        with _regular_binary(path.resolve(strict=True)) as source:
+            return hashlib.file_digest(source, "sha256").hexdigest()
     return verified_index_sha256(path, index_signature(path))
 
 
@@ -64,7 +67,8 @@ def verified_index_sha256(path, signature):
     if reusable:
         try:
             with _regular_binary(cache) as stream:
-                saved = json.loads(stream.read(2048))
+                payload = stream.read(2049)
+            saved = json.loads(payload) if len(payload) <= 2048 else None
             checksum = saved.get("sha256") if isinstance(saved, dict) else None
             if (
                 isinstance(saved, dict)

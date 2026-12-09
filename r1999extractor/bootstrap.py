@@ -7,17 +7,22 @@ from pathlib import Path
 
 from vntts_artifacts.atomic_io import atomic_write_json
 from vntts_artifacts.file_integrity import sha256_file
-from vntts_artifacts.voice_manifest import (
-    load_voice_manifest,
-    normalize_character_name,
-    write_voice_manifest,
-)
+from vntts_artifacts.voice_manifest import write_voice_manifest
 
 import r1999extractor
+from r1999extractor import player_voice_cache as player_voice_cache_module
 from r1999extractor.cli import cli_error
-from r1999extractor.index_checksums import index_sha256
 from r1999extractor.narrator_references import prepare_narrator_references
 from r1999extractor.playable_voice import extract_playable_voice_lines
+from r1999extractor.player_voice_cache import (
+    PLAYER_VOICE_CANDIDATES_FIELD,
+    PLAYER_VOICE_CANDIDATES_SCHEMA,
+    PLAYER_VOICE_CANDIDATES_VERSION,
+    REFERENCE_ADMISSION_POLICIES,
+    PlayerVoiceCacheError,
+    player_voice_cache,
+    voice_candidate_roles,
+)
 from r1999extractor.reverse1999_catalog import (
     _load_overlay,
     build_catalog_document,
@@ -30,10 +35,7 @@ from r1999extractor.reverse1999_config import (
     load_config_directory,
 )
 from r1999extractor.reverse1999_index import build_bank_index, index_version
-from r1999extractor.reverse1999_voice_import import (
-    REFERENCE_DECODE_VERSION,
-    find_game_audio_directory,
-)
+from r1999extractor.reverse1999_voice_import import find_game_audio_directory
 from r1999extractor.settings import get_local_data_directory
 from r1999extractor.source_audio_progress import (
     SourceAudioProgressCallback,
@@ -51,8 +53,6 @@ from r1999extractor.story_index import (
 )
 from r1999extractor.story_portraits import StoryPortraitError, extract_story_portraits
 from r1999extractor.story_voice_candidates import (
-    CANDIDATE_ADMISSION_POLICY_VERSION,
-    REFERENCE_ADMISSION_POLICIES,
     REPORT_SCHEMA,
     SUPPORTED_REPORT_VERSIONS,
     build_story_voice_candidates,
@@ -60,10 +60,6 @@ from r1999extractor.story_voice_candidates import (
 )
 from r1999extractor.structured_story import audit_story_like_tables
 
-PLAYER_VOICE_CANDIDATES_FIELD = "vntts.player.voice_candidates"
-PLAYER_VOICE_CANDIDATES_SCHEMA = "vntts.player-voice-candidates"
-PLAYER_VOICE_CANDIDATES_VERSION = 7
-PLAYER_VOICE_CANDIDATE_CATALOG_VERSION = 7
 DISCOVERY_LOGGER_NAME = "r1999extractor.discovery"
 
 
@@ -99,108 +95,54 @@ def prepare_player_voice_candidates(
     narrator_line_id=None,
     reference_admission_policy="transcript-bound",
     progress: SourceAudioProgressCallback | None = None,
-    cached_only: bool = False,
-    load_cached_manifest=load_voice_manifest,
 ):
-    """Build or reuse candidates, or return None on a cache-only miss."""
-    if cached_only and narrator:
-        raise BootstrapError("Cache-only lookup requires player voice candidates")
-    if reference_admission_policy not in REFERENCE_ADMISSION_POLICIES:
-        raise BootstrapError("Unknown reference admission policy")
-    roles = tuple(
-        sorted(
-            {str(role).strip() for role in roles if str(role).strip()},
-            key=lambda value: normalize_character_name(value),
-        )
-    )
-    if not roles:
-        raise BootstrapError("At least one voice candidate role is required")
-    output = (
-        Path(data_directory or get_local_data_directory()).expanduser().resolve() / "reverse1999"
-    )
-    target_story_index = (
-        Path(target_story_index).expanduser().resolve()
-        if target_story_index
-        else output / "story-index.jsonl"
-    )
-    reference_story_index = output / "narrator-index.jsonl"
-    bank_index = output / "english-bank-index.json"
+    """Build or reuse safe, selected-role candidates for the player workflow."""
     if narrator:
-        required_indexes = (reference_story_index,)
-        use_playable_speech_only = False
-    else:
-        use_playable_speech_only = reference_story_index.is_file()
-        if not use_playable_speech_only:
-            reference_story_index = target_story_index
-        required_indexes = (target_story_index, reference_story_index)
-    if not all(path.is_file() for path in required_indexes) or not bank_index.is_file():
-        raise BootstrapError("Import the installed game before preparing character voices")
-    if narrator:
+        try:
+            roles = voice_candidate_roles(roles)
+        except PlayerVoiceCacheError as error:
+            raise BootstrapError(str(error)) from error
+        if reference_admission_policy not in REFERENCE_ADMISSION_POLICIES:
+            raise BootstrapError("Unknown reference admission policy")
         if len(roles) != 1:
             raise BootstrapError("Choose one narrator character at a time")
+        output = (
+            Path(data_directory or get_local_data_directory()).expanduser().resolve()
+            / "reverse1999"
+        )
+        references = output / "narrator-index.jsonl"
+        banks = output / "english-bank-index.json"
+        if not references.is_file() or not banks.is_file():
+            raise BootstrapError("Import the installed game before preparing character voices")
         try:
             return prepare_narrator_references(
-                reference_story_index,
-                bank_index,
-                roles[0],
-                output / "voice-candidates",
-                line_id=narrator_line_id,
+                references, banks, roles[0], output / "voice-candidates", line_id=narrator_line_id
             )
         except (OSError, RuntimeError, ValueError) as error:
             raise BootstrapError(f"Unable to prepare narrator speech: {error}") from error
-    target_story_sha256 = index_sha256(target_story_index)
-    reference_story_sha256 = (
-        target_story_sha256
-        if reference_story_index == target_story_index
-        else index_sha256(reference_story_index)
-    )
-    identity = hashlib.sha256(
-        json.dumps(
-            {
-                "target_story_index_sha256": target_story_sha256,
-                "reference_story_index_sha256": reference_story_sha256,
-                "playable_speech_only": use_playable_speech_only,
-                "reference_decode_version": REFERENCE_DECODE_VERSION,
-                "unlinked_bank_media_policy_version": 2,
-                "candidate_catalog_version": PLAYER_VOICE_CANDIDATE_CATALOG_VERSION,
-                "admission_policy_version": CANDIDATE_ADMISSION_POLICY_VERSION,
-                "reference_admission_policy": reference_admission_policy,
-                "bank_index_sha256": index_sha256(bank_index),
-                "roles": [normalize_character_name(role) for role in roles],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()[:24]
-    directory = output / "voice-candidates" / identity
+    try:
+        cache = player_voice_cache(
+            roles=roles,
+            data_directory=data_directory,
+            target_story_index=target_story_index,
+            reference_admission_policy=reference_admission_policy,
+        )
+    except PlayerVoiceCacheError as error:
+        raise BootstrapError(str(error)) from error
+    if existing := cache.existing_manifest():
+        return existing
+    directory = cache.manifest_path.parent
     report_path = directory / "report.json"
-    manifest_path = directory / "manifest.json"
-    if manifest_path.is_file():
-        try:
-            manifest, _entries = load_cached_manifest(manifest_path, allow_legacy=False)
-            evidence = manifest.get(PLAYER_VOICE_CANDIDATES_FIELD)
-            if (
-                isinstance(evidence, dict)
-                and evidence.get("story_index_sha256") == target_story_sha256
-                and type(evidence.get("schema_version")) is int
-                and evidence.get("schema_version") == PLAYER_VOICE_CANDIDATES_VERSION
-                and evidence.get("reference_admission_policy") == reference_admission_policy
-            ):
-                return manifest_path
-        except (OSError, RuntimeError, ValueError):
-            pass
-    if cached_only:
-        return None
     try:
         if report_path.is_file():
             report = json.loads(report_path.read_text(encoding="utf-8"))
         else:
             report_path, report = build_story_voice_candidates(
-                reference_story_index,
-                bank_index,
-                roles,
+                cache.reference_story_index,
+                cache.bank_index,
+                cache.roles,
                 directory,
-                playable_speech_only=use_playable_speech_only,
+                playable_speech_only=cache.playable_speech_only,
                 include_unlinked_bank_media=True,
                 reference_admission_policy=reference_admission_policy,
                 **({"progress": progress} if progress is not None else {}),
@@ -208,11 +150,11 @@ def prepare_player_voice_candidates(
         return _publish_player_voice_manifest(
             report_path,
             report,
-            manifest_path,
-            reference_story_index,
-            target_story_index,
-            reference_story_sha256,
-            target_story_sha256,
+            cache.manifest_path,
+            cache.reference_story_index,
+            cache.target_story_index,
+            cache.reference_story_sha256,
+            cache.target_story_sha256,
             reference_admission_policy=reference_admission_policy,
             progress=progress,
         )
@@ -257,7 +199,8 @@ def _publish_player_voice_manifest(
         raise BootstrapError("Voice candidate report reference admission policy differs")
     if (
         type(report.get("admission_policy_version")) is not int
-        or report.get("admission_policy_version") != CANDIDATE_ADMISSION_POLICY_VERSION
+        or report.get("admission_policy_version")
+        != player_voice_cache_module.CANDIDATE_ADMISSION_POLICY_VERSION
     ):
         raise BootstrapError("Voice candidate report admission policy is stale; rebuild candidates")
     recommended = {
