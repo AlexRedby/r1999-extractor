@@ -15,6 +15,7 @@ from vntts_artifacts.voice_manifest import (
 
 import r1999extractor
 from r1999extractor.cli import cli_error
+from r1999extractor.index_checksums import index_sha256
 from r1999extractor.narrator_references import prepare_narrator_references
 from r1999extractor.playable_voice import extract_playable_voice_lines
 from r1999extractor.reverse1999_catalog import (
@@ -98,8 +99,12 @@ def prepare_player_voice_candidates(
     narrator_line_id=None,
     reference_admission_policy="transcript-bound",
     progress: SourceAudioProgressCallback | None = None,
+    cached_only: bool = False,
+    load_cached_manifest=load_voice_manifest,
 ):
-    """Build or reuse safe, selected-role candidates for the player workflow."""
+    """Build or reuse candidates, or return None on a cache-only miss."""
+    if cached_only and narrator:
+        raise BootstrapError("Cache-only lookup requires player voice candidates")
     if reference_admission_policy not in REFERENCE_ADMISSION_POLICIES:
         raise BootstrapError("Unknown reference admission policy")
     roles = tuple(
@@ -143,8 +148,12 @@ def prepare_player_voice_candidates(
             )
         except (OSError, RuntimeError, ValueError) as error:
             raise BootstrapError(f"Unable to prepare narrator speech: {error}") from error
-    target_story_sha256 = sha256_file(target_story_index)
-    reference_story_sha256 = sha256_file(reference_story_index)
+    target_story_sha256 = index_sha256(target_story_index)
+    reference_story_sha256 = (
+        target_story_sha256
+        if reference_story_index == target_story_index
+        else index_sha256(reference_story_index)
+    )
     identity = hashlib.sha256(
         json.dumps(
             {
@@ -156,7 +165,7 @@ def prepare_player_voice_candidates(
                 "candidate_catalog_version": PLAYER_VOICE_CANDIDATE_CATALOG_VERSION,
                 "admission_policy_version": CANDIDATE_ADMISSION_POLICY_VERSION,
                 "reference_admission_policy": reference_admission_policy,
-                "bank_index_sha256": sha256_file(bank_index),
+                "bank_index_sha256": index_sha256(bank_index),
                 "roles": [normalize_character_name(role) for role in roles],
             },
             sort_keys=True,
@@ -168,10 +177,11 @@ def prepare_player_voice_candidates(
     manifest_path = directory / "manifest.json"
     if manifest_path.is_file():
         try:
-            manifest, _entries = load_voice_manifest(manifest_path, allow_legacy=False)
-            evidence = manifest.get(PLAYER_VOICE_CANDIDATES_FIELD, {})
+            manifest, _entries = load_cached_manifest(manifest_path, allow_legacy=False)
+            evidence = manifest.get(PLAYER_VOICE_CANDIDATES_FIELD)
             if (
-                evidence.get("story_index_sha256") == target_story_sha256
+                isinstance(evidence, dict)
+                and evidence.get("story_index_sha256") == target_story_sha256
                 and type(evidence.get("schema_version")) is int
                 and evidence.get("schema_version") == PLAYER_VOICE_CANDIDATES_VERSION
                 and evidence.get("reference_admission_policy") == reference_admission_policy
@@ -179,6 +189,8 @@ def prepare_player_voice_candidates(
                 return manifest_path
         except (OSError, RuntimeError, ValueError):
             pass
+    if cached_only:
+        return None
     try:
         if report_path.is_file():
             report = json.loads(report_path.read_text(encoding="utf-8"))
@@ -230,7 +242,12 @@ def _publish_player_voice_manifest(
         or Path(report.get("story_index", "")).expanduser().resolve() != reference_story_index
         or report.get("story_index_sha256") != reference_story_sha256
         or sha256_file(reference_story_index) != reference_story_sha256
-        or sha256_file(target_story_index) != target_story_sha256
+        or (
+            reference_story_sha256
+            if target_story_index == reference_story_index
+            else sha256_file(target_story_index)
+        )
+        != target_story_sha256
     ):
         raise BootstrapError("Voice candidate report story index changed")
     if (

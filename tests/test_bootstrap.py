@@ -840,6 +840,12 @@ class BootstrapTest(unittest.TestCase):
                 ) as portraits,
             ):
                 events = []
+                self.assertIsNone(
+                    prepare_player_voice_candidates(
+                        roles=("Hero",), data_directory=root, cached_only=True
+                    )
+                )
+                self.assertFalse((output / "voice-candidates").exists())
                 first = prepare_player_voice_candidates(
                     roles=("Hero",), data_directory=root, progress=events.append
                 )
@@ -853,6 +859,12 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual([event["processed"] for event in events], [0, 1, 1])
                 second = prepare_player_voice_candidates(roles=("Hero",), data_directory=root)
                 self.assertEqual(builds, [("Hero",)])
+                self.assertEqual(
+                    prepare_player_voice_candidates(
+                        roles=("Hero",), data_directory=root, cached_only=True
+                    ),
+                    first,
+                )
                 audio_only = prepare_player_voice_candidates(
                     roles=("Hero",),
                     data_directory=root,
@@ -879,6 +891,15 @@ class BootstrapTest(unittest.TestCase):
                     "transcript-bound"
                 )
                 audio_only.write_text(json.dumps(stale_audio_only))
+                self.assertIsNone(
+                    prepare_player_voice_candidates(
+                        roles=("Hero",),
+                        data_directory=root,
+                        reference_admission_policy="audio-only",
+                        cached_only=True,
+                    )
+                )
+                self.assertEqual(json.loads(audio_only.read_text()), stale_audio_only)
                 self.assertEqual(
                     prepare_player_voice_candidates(
                         roles=("Hero",),
@@ -929,6 +950,11 @@ class BootstrapTest(unittest.TestCase):
                     )
                 (output / "english-bank-index.json").write_text(
                     '{"rebuilt":true}', encoding="utf-8"
+                )
+                self.assertIsNone(
+                    prepare_player_voice_candidates(
+                        roles=("Hero",), data_directory=root, cached_only=True
+                    )
                 )
                 new_index = prepare_player_voice_candidates(roles=("Hero",), data_directory=root)
                 self.assertNotEqual(first, new_policy)
