@@ -84,6 +84,7 @@ class StoryIndexTest(unittest.TestCase):
         expected = asdict(line)
         expected.pop("source_audio_cue_index")
         expected.pop("source_audio_wait_seconds")
+        expected.pop("episode_start_chapter")
         expected["source_audio_status"] = "unknown"
         expected["source_audio_id"] = line.source_voice_id
         expected["story_audio_cues"] = [{**asdict(cue), "source_audio_status": "unavailable"}]
@@ -761,6 +762,39 @@ class StoryIndexTest(unittest.TestCase):
             "reverse1999:character-story:activity220:13710",
         )
         self.assertEqual(annotated[0].collection_kind, "character_story")
+
+    def test_activity220_includes_explicit_continuations_in_episode_order(self):
+        def asset(number, sequence):
+            return parse_story_document(
+                ["title", "", [[sequence, "step", payload("Narrator", "A story line.")]]],
+                f"json_story_step_{number}",
+            )[0]
+
+        opening = asset(610042, 1250)
+        continuation = asset(610006, 1)
+        continuation_only = asset(610007, 1)
+        minigame = asset(610005, 1)
+        annotated = annotate_activity220_story_lines(
+            [minigame, continuation_only, continuation, opening],
+            {"episode": "Episode", "other": "Another episode"},
+            {
+                "json_activity220_episode": [
+                    [1, 919001, 0, 0, "episode", 610042, 610005, 610006],
+                    [1, 919002, 0, 0, "other", 0, 610005, 610007],
+                ],
+            },
+        )
+        _, other, after, before = annotated
+        self.assertEqual(annotated[0], minigame)
+        self.assertEqual(after.collection_id, before.collection_id)
+        self.assertEqual(after.episode_title, before.episode_title)
+        self.assertEqual(after.episode_start_chapter, before.chapter)
+        self.assertEqual(after.line_id, continuation.line_id)
+        self.assertEqual(other.collection_id, before.collection_id)
+        self.assertEqual(other.episode_title, "Another episode")
+        self.assertIsNone(other.episode_start_chapter)
+        self.assertLess(before.story_order, after.story_order)
+        self.assertLess(after.story_order, other.story_order)
 
     def test_maps_split_main_story_assets_to_player_visible_episodes(self):
         lines = [

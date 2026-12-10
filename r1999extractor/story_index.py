@@ -143,6 +143,7 @@ class StoryLine:
     collection_title: str | None = None
     collection_kind: str | None = None
     collection_order: int | None = None
+    episode_start_chapter: str | None = None
 
 
 def _localized(value, language_index):
@@ -515,7 +516,6 @@ def annotate_activity220_story_lines(lines, language, tables):
             activity_titles[activity_id] = title
 
     by_source = {}
-    group_positions = defaultdict(int)
     collection_positions = {}
     for row in tables.get("json_activity220_episode", []):
         if not isinstance(row, list) or len(row) <= 5:
@@ -523,20 +523,41 @@ def annotate_activity220_story_lines(lines, language, tables):
         try:
             activity_id = int(row[0])
             episode_id = int(row[1])
-            story_asset = int(row[5])
+            opening = int(row[5])
         except (TypeError, ValueError):
             continue
-        if activity_id <= 0 or episode_id <= 0 or story_asset <= 0:
+        try:
+            continuation = int(row[7]) if len(row) > 7 else 0
+        except (TypeError, ValueError):
+            continuation = 0
+        if activity_id <= 0 or episode_id <= 0 or max(opening, continuation) <= 0:
             continue
         collection_positions.setdefault(activity_id, len(collection_positions) + 1)
-        group_positions[activity_id] += 1
-        by_source[f"json_story_step_{story_asset}"] = {
+        episode_metadata = {
             "story_group": str(activity_id),
             "story_title": activity_titles.get(activity_id, ""),
             "episode_title": _language_text(language, row[4]),
-            "story_order": group_positions[activity_id],
             "collection_order": collection_positions[activity_id],
         }
+        if opening > 0:
+            by_source[f"json_story_step_{opening}"] = episode_metadata.copy()
+        if continuation > 0 and continuation != opening:
+            by_source[f"json_story_step_{continuation}"] = {
+                **episode_metadata,
+                "episode_start_chapter": str(opening) if opening > 0 else None,
+            }
+
+    last_positions = defaultdict(int)
+    for line in lines:
+        if line.source in by_source:
+            position = line.story_order if line.story_order is not None else line.sequence
+            last_positions[line.source] = max(last_positions[line.source], position)
+
+    group_offsets = defaultdict(lambda: 1_000)
+    for source, metadata in by_source.items():
+        group = metadata["story_group"]
+        metadata["story_offset"] = group_offsets[group]
+        group_offsets[group] += max(1_000, last_positions[source] + 1)
 
     annotated = []
     for line in lines:
@@ -551,7 +572,8 @@ def annotate_activity220_story_lines(lines, language, tables):
                 story_group=metadata["story_group"],
                 story_title=metadata["story_title"] or None,
                 episode_title=metadata["episode_title"] or None,
-                story_order=metadata["story_order"] * 1_000
+                episode_start_chapter=metadata.get("episode_start_chapter"),
+                story_order=metadata["story_offset"]
                 + (line.story_order if line.story_order is not None else line.sequence),
                 collection_id=f"reverse1999:character-story:activity220:{metadata['story_group']}",
                 collection_title=(
@@ -1049,7 +1071,7 @@ def write_story_index(lines, output=default_output, *, bundle=None):
     for line in lines:
         # Story fields are immutable; cues are converted separately below.
         record = {field.name: getattr(line, field.name) for field in fields(line)}
-        for key in ("source_audio_cue_index", "source_audio_wait_seconds"):
+        for key in ("source_audio_cue_index", "source_audio_wait_seconds", "episode_start_chapter"):
             if record[key] is None:
                 record.pop(key)
         record["source_audio_status"] = source_audio_status_by_extractor_status.get(
