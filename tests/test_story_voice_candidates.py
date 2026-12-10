@@ -1,6 +1,7 @@
 import hashlib
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, get_ident
@@ -986,6 +987,133 @@ class StoryVoiceCandidateTest(unittest.TestCase):
                         for media_id in group["recommended_media_ids_for_audition"]
                     ]
                     self.assertEqual(set(recommendations), {10, 20, 30} if same_text else {30})
+
+    def test_reuses_published_audio_but_recomputes_expanded_role_conflicts_and_policy(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            lines = [
+                story_line(1, "Hero transcript."),
+                {
+                    **story_line(2, "Other transcript.", media_id=20),
+                    "voice_character": "Other",
+                    "speaker": "Other",
+                    "source_bank": "other_story.bnk",
+                    "source_event": "play_other_line",
+                },
+            ]
+            story, index, snapshots = candidate_fixture(
+                root,
+                lines,
+                {"hero_story.bnk": {10: b"same wave"}, "other_story.bnk": {20: b"same wave"}},
+            )
+            decoded = []
+            analyzed = []
+
+            def decode(data, output, media_id, decoder, *, bank=None):
+                decoded.append((bank, media_id))
+                return decode_candidate(data, output, media_id, decoder, bank=bank)
+
+            def analyze(path):
+                analyzed.append(path)
+                return replace(
+                    clean_metrics(path), silence_ratio=0.4, technical_flags=("excessive-silence",)
+                )
+
+            published = root / ("a" * 24)
+            _path, preceding = build_story_voice_candidates(
+                story,
+                index,
+                ["Hero"],
+                published,
+                decoder="true",
+                bank_loader=lambda _index, bank: snapshots[bank],
+                media_decoder=decode,
+                analyzer=analyze,
+            )
+            prior_candidate = preceding["candidates"][0]
+            self.assertFalse(prior_candidate["technical_pass"])
+            self.assertFalse(prior_candidate["transcript_conflict"])
+            self.assertFalse(prior_candidate["speaker_identity_conflict"])
+            (published / "manifest.json").write_text("{}")
+            decoded.clear()
+            analyzed.clear()
+
+            output = root / ("b" * 24)
+            _path, report = build_story_voice_candidates(
+                story,
+                index,
+                ["Hero", "Other"],
+                output,
+                decoder="true",
+                bank_loader=lambda _index, bank: snapshots[bank],
+                media_decoder=decode,
+                analyzer=analyze,
+                reference_admission_policy="audio-only",
+                reuse_published_references=True,
+            )
+
+            self.assertEqual(decoded, [("other_story.bnk", 20)])
+            self.assertEqual(len(analyzed), 1)
+            for candidate in report["candidates"]:
+                self.assertTrue(candidate["technical_pass"])
+                self.assertTrue(candidate["transcript_conflict"])
+                self.assertTrue(candidate["speaker_identity_conflict"])
+                self.assertEqual(len(candidate["reference_source_lines"]), 2)
+                self.assertEqual((output / candidate["reference"]).read_bytes(), b"same wave")
+                self.assertEqual(candidate["metrics"]["path"], candidate["reference"])
+            self.assertFalse(
+                any(group["recommended_media_ids_for_audition"] for group in report["groups"])
+            )
+
+    def test_published_audio_cache_falls_back_when_source_changes_or_reference_is_missing(self):
+        for unavailable in ("changed-encoded-audio", "missing-reference"):
+            with self.subTest(unavailable=unavailable), TemporaryDirectory() as directory:
+                root = Path(directory)
+                story, index, snapshots = candidate_fixture(
+                    root, [story_line(1, "Hero transcript.")], {"hero_story.bnk": {10: b"old wave"}}
+                )
+                published = root / ("a" * 24)
+                _path, preceding = build_story_voice_candidates(
+                    story,
+                    index,
+                    ["Hero"],
+                    published,
+                    decoder="true",
+                    bank_loader=lambda _index, bank: snapshots[bank],
+                    media_decoder=decode_candidate,
+                    analyzer=clean_metrics,
+                )
+                (published / "manifest.json").write_text("{}")
+                expected_audio = b"old wave"
+                if unavailable == "missing-reference":
+                    (published / preceding["candidates"][0]["reference"]).unlink()
+                else:
+                    expected_audio = b"changed wave"
+                    snapshots["hero_story.bnk"] = replace(
+                        snapshots["hero_story.bnk"], media={10: expected_audio}
+                    )
+                decoded = []
+
+                def decode(data, output, media_id, decoder, *, bank=None):
+                    decoded.append(data)
+                    return decode_candidate(data, output, media_id, decoder, bank=bank)
+
+                output = root / ("b" * 24)
+                _path, report = build_story_voice_candidates(
+                    story,
+                    index,
+                    ["Hero"],
+                    output,
+                    decoder="true",
+                    bank_loader=lambda _index, bank: snapshots[bank],
+                    media_decoder=decode,
+                    analyzer=clean_metrics,
+                    reuse_published_references=True,
+                )
+                self.assertEqual(decoded, [expected_audio])
+                self.assertEqual(
+                    (output / report["candidates"][0]["reference"]).read_bytes(), expected_audio
+                )
 
     def test_manual_picker_accepts_only_playable_main_voice_with_too_long_flag(self):
         candidate = {

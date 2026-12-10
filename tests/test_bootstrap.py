@@ -774,10 +774,12 @@ class BootstrapTest(unittest.TestCase):
                 *,
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
+                reuse_published_references=False,
                 reference_admission_policy="transcript-bound",
                 progress=None,
             ):
                 self.assertTrue(include_unlinked_bank_media)
+                self.assertTrue(reuse_published_references)
                 self.assertFalse(playable_speech_only)
                 builds.append(tuple(roles))
                 destination.mkdir(parents=True)
@@ -1028,9 +1030,11 @@ class BootstrapTest(unittest.TestCase):
                 *,
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
+                reuse_published_references=False,
                 reference_admission_policy="transcript-bound",
             ):
                 self.assertTrue(include_unlinked_bank_media)
+                self.assertTrue(reuse_published_references)
                 self.assertTrue(playable_speech_only)
                 lines, _digest = collect_story_voice_lines(source, roles)
                 builds.append((Path(source), tuple(line.line_id for line in lines)))
@@ -1139,9 +1143,11 @@ class BootstrapTest(unittest.TestCase):
                 *,
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
+                reuse_published_references=False,
                 reference_admission_policy="transcript-bound",
             ):
                 self.assertTrue(include_unlinked_bank_media)
+                self.assertTrue(reuse_published_references)
                 self.assertTrue(playable_speech_only)
                 destination.mkdir(parents=True)
                 report = {
@@ -1180,9 +1186,11 @@ class BootstrapTest(unittest.TestCase):
                 *,
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
+                reuse_published_references=False,
                 reference_admission_policy="transcript-bound",
             ):
                 self.assertTrue(include_unlinked_bank_media)
+                self.assertTrue(reuse_published_references)
                 self.assertTrue(playable_speech_only)
                 Path(source).write_text('{"revision":2}\n', encoding="utf-8")
                 destination.mkdir(parents=True)

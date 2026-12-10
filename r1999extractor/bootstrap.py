@@ -144,6 +144,7 @@ def prepare_player_voice_candidates(
                 directory,
                 playable_speech_only=cache.playable_speech_only,
                 include_unlinked_bank_media=True,
+                reuse_published_references=True,
                 reference_admission_policy=reference_admission_policy,
                 **({"progress": progress} if progress is not None else {}),
             )

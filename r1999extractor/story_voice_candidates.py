@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
 import sys
 import tempfile
@@ -368,6 +370,58 @@ def snapshot_bank(bank_index, filename):
     )
 
 
+def _published_reference_results(root, identities, story_sha256, bank_index_sha256):
+    pending = set(identities)
+    found = {}
+    if not pending or not root.is_dir():
+        return found
+    reports = []
+    for directory in root.iterdir():
+        if re.fullmatch(r"[0-9a-f]{24}", directory.name) is None:
+            continue
+        report = directory / "report.json"
+        try:
+            if report.resolve(strict=True) != report or not report.is_file():
+                continue
+            if (directory / "manifest.json").is_file():
+                reports.append((report.stat().st_mtime_ns, report))
+        except (OSError, RuntimeError):
+            continue
+    for _mtime, report in sorted(reports, reverse=True):
+        try:
+            document = json.loads(report.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if (
+            not isinstance(document, dict)
+            or document.get("schema") != REPORT_SCHEMA
+            or document.get("schema_version") != REPORT_VERSION
+            or document.get("story_index_sha256") != story_sha256
+            or document.get("bank_index_sha256") != bank_index_sha256
+            or not isinstance(document.get("candidates"), list)
+        ):
+            continue
+        for row in document["candidates"]:
+            if not isinstance(row, dict):
+                continue
+            identity = (
+                row.get("character"),
+                row.get("portrait"),
+                row.get("source_bank"),
+                row.get("media_id"),
+            )
+            if row.get("reference_decode_version") != REFERENCE_DECODE_VERSION:
+                continue
+            try:
+                pending.remove(identity)
+            except (KeyError, TypeError):
+                continue
+            found[identity] = report.parent, row
+        if not pending:
+            break
+    return found
+
+
 def build_story_voice_candidates(
     story_index,
     bank_index_path,
@@ -381,6 +435,7 @@ def build_story_voice_candidates(
     include_all_bank_media=False,
     include_unlinked_bank_media=False,
     playable_speech_only=False,
+    reuse_published_references=False,
     reference_admission_policy="transcript-bound",
     progress: SourceAudioProgressCallback | None = None,
 ):
@@ -616,64 +671,112 @@ def build_story_voice_candidates(
                 "error": str(error),
             }
 
-        def prepare_reference(item):
-            (_character, _portrait, bank, media_id), _source_lines, relative = item
-            payload, event_ids = reference_source(item)
-            try:
-                imported = media_decoder(
-                    payload,
-                    staging / relative,
-                    media_id,
-                    decoder,
-                    bank=bank,
-                )
-            except UnusableVoiceReferenceError as error:
-                return rejected_record(item, hashlib.sha256(payload).hexdigest(), event_ids, error)
-            return candidate_record(item, imported, event_ids)
-
-        def candidate_record(item, imported, event_ids):
+        def candidate_record(item, source_sha256, reference_sha256, event_ids, metrics):
             (character, portrait, _bank, _media_id), _source_lines, relative = item
-            try:
-                metrics = analyzer(imported.path)
-            except UnusableVoiceReferenceError as error:
-                return rejected_record(item, imported.source_sha256, event_ids, error)
-            metrics_document = asdict(metrics)
-            metrics_document["path"] = relative.as_posix()
+            flags = tuple(metrics["technical_flags"])
             return {
-                **source_evidence(item, imported.source_sha256, event_ids),
+                **source_evidence(item, source_sha256, event_ids),
                 "reference": relative.as_posix(),
-                "reference_sha256": imported.reference_sha256,
-                "metrics": metrics_document,
-                "technical_pass": not metrics.technical_flags
+                "reference_sha256": reference_sha256,
+                "metrics": {**metrics, "path": relative.as_posix(), "technical_flags": flags},
+                "technical_pass": not flags
                 or (
                     reference_admission_policy == "audio-only"
-                    and metrics.technical_flags == ("excessive-silence",)
-                    and metrics.silence_ratio <= 0.5
-                    and metrics.active_duration_seconds >= 1.5
+                    and flags == ("excessive-silence",)
+                    and metrics["silence_ratio"] <= 0.5
+                    and metrics["active_duration_seconds"] >= 1.5
                 ),
                 "manual_content_review_required": True,
                 "affected_character_line_count": character_affected[character],
                 "affected_portrait_line_count": portrait_affected.get((character, portrait), 0),
             }
 
+        def analyze_imported(item, imported, event_ids):
+            try:
+                metrics = analyzer(imported.path)
+            except UnusableVoiceReferenceError as error:
+                return rejected_record(item, imported.source_sha256, event_ids, error)
+            return candidate_record(
+                item, imported.source_sha256, imported.reference_sha256, event_ids, asdict(metrics)
+            )
+
+        def reuse_reference(item, payload, event_ids):
+            previous = reusable.get(item[0])
+            if previous is None:
+                return None
+            directory, record = previous
+            relative = item[2]
+            if record.get("reference") != relative.as_posix():
+                return None
+            source_sha256 = hashlib.sha256(payload).hexdigest()
+            if source_sha256 != record.get("source_sha256"):
+                return None
+            # Speaker and transcript conflicts depend on the complete current set.
+            try:
+                candidate = candidate_record(
+                    item, source_sha256, record["reference_sha256"], event_ids, record["metrics"]
+                )
+            except (KeyError, TypeError):
+                return None
+            source = directory / relative
+            target = staging / relative
+            try:
+                if source.resolve(strict=True) != source or not source.is_file():
+                    return None
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(source, target)
+                except OSError:
+                    shutil.copyfile(source, target)
+            except (OSError, RuntimeError):
+                target.unlink(missing_ok=True)
+                return None
+            return candidate
+
+        def decode_reference(item, payload, event_ids):
+            (_character, _portrait, bank, media_id), _source_lines, relative = item
+            try:
+                imported = media_decoder(payload, staging / relative, media_id, decoder, bank=bank)
+            except UnusableVoiceReferenceError as error:
+                return rejected_record(item, hashlib.sha256(payload).hexdigest(), event_ids, error)
+            return analyze_imported(item, imported, event_ids)
+
+        def prepare_reference(item):
+            payload, event_ids = reference_source(item)
+            reused = reuse_reference(item, payload, event_ids)
+            return reused if reused is not None else decode_reference(item, payload, event_ids)
+
         def prepare_batch(batch):
-            sources = [reference_source(item) for item in batch]
+            reused = []
+            missing = []
+            for item in batch:
+                payload, event_ids = reference_source(item)
+                previous = reuse_reference(item, payload, event_ids)
+                if previous is None:
+                    missing.append((item, payload, event_ids))
+                else:
+                    reused.append(previous)
+            if not missing:
+                return reused
             try:
                 imported = decode_reference_batch(
                     [
                         (payload, staging / item[2], item[0][3], item[0][2])
-                        for item, (payload, _event_ids) in zip(batch, sources)
+                        for item, payload, _event_ids in missing
                     ],
                     decoder,
                 )
             except UnusableVoiceReferenceError:
                 # A batch cannot identify the unusable item; retry its members individually.
-                for item in batch:
+                for item, _payload, _event_ids in missing:
                     (staging / item[2]).unlink(missing_ok=True)
-                return [prepare_reference(item) for item in batch]
-            return [
-                candidate_record(item, reference, event_ids)
-                for item, reference, (_payload, event_ids) in zip(batch, imported, sources)
+                return reused + [
+                    decode_reference(item, payload, event_ids)
+                    for item, payload, event_ids in missing
+                ]
+            return reused + [
+                analyze_imported(item, reference, event_ids)
+                for (item, _payload, event_ids), reference in zip(missing, imported)
             ]
 
         items = [
@@ -685,6 +788,11 @@ def build_story_voice_candidates(
         ]
         candidate_order = {item[0]: index for index, item in enumerate(items)}
         independent_paths = len({item[2].as_posix().casefold() for item in items}) == len(items)
+        reusable = (
+            _published_reference_results(output.parent, grouped, story_sha256, bank_index_sha256)
+            if reuse_published_references and independent_paths
+            else {}
+        )
         if (
             media_decoder is decode_reference_data
             and analyzer is analyze_voice_reference
