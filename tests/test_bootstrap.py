@@ -775,12 +775,14 @@ class BootstrapTest(unittest.TestCase):
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
                 reuse_published_references=False,
+                reference_index_cache=None,
                 reference_admission_policy="transcript-bound",
                 progress=None,
             ):
                 self.assertTrue(include_unlinked_bank_media)
                 self.assertTrue(reuse_published_references)
                 self.assertFalse(playable_speech_only)
+                self.assertIsNone(reference_index_cache)
                 builds.append(tuple(roles))
                 destination.mkdir(parents=True)
                 reference = destination / "references" / "hero.wav"
@@ -1031,11 +1033,19 @@ class BootstrapTest(unittest.TestCase):
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
                 reuse_published_references=False,
+                reference_index_cache=None,
                 reference_admission_policy="transcript-bound",
             ):
                 self.assertTrue(include_unlinked_bank_media)
                 self.assertTrue(reuse_published_references)
                 self.assertTrue(playable_speech_only)
+                self.assertEqual(
+                    reference_index_cache,
+                    (
+                        Path(source).with_suffix(".voices.json"),
+                        hashlib.sha256(Path(source).read_bytes()).hexdigest(),
+                    ),
+                )
                 lines, _digest = collect_story_voice_lines(source, roles)
                 builds.append((Path(source), tuple(line.line_id for line in lines)))
                 destination.mkdir(parents=True)
@@ -1144,6 +1154,7 @@ class BootstrapTest(unittest.TestCase):
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
                 reuse_published_references=False,
+                reference_index_cache=None,
                 reference_admission_policy="transcript-bound",
             ):
                 self.assertTrue(include_unlinked_bank_media)
@@ -1187,6 +1198,7 @@ class BootstrapTest(unittest.TestCase):
                 playable_speech_only=False,
                 include_unlinked_bank_media=False,
                 reuse_published_references=False,
+                reference_index_cache=None,
                 reference_admission_policy="transcript-bound",
             ):
                 self.assertTrue(include_unlinked_bank_media)

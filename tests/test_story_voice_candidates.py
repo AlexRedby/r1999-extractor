@@ -384,7 +384,9 @@ class StoryVoiceCandidateTest(unittest.TestCase):
                 lines, digest, characters, portraits, owners, media_owners = (
                     _collect_story_voice_inventory(story, iter(["Hero"]))
                 )
-            self.assertEqual([call.args[0] for call in loads.call_args_list], expected_rows)
+            self.assertEqual(
+                [call.args[0].rstrip("\r\n") for call in loads.call_args_list], expected_rows
+            )
             self.assertEqual(digest, hashlib.sha256(story.read_bytes()).hexdigest())
             self.assertEqual([line.line_id for line in lines], ["reverse1999:story:1"])
             self.assertEqual((characters, portraits), affected_story_line_counts(story, ["Hero"]))
@@ -396,6 +398,87 @@ class StoryVoiceCandidateTest(unittest.TestCase):
                 media_owners,
                 {("hero_story.bnk", 10): {("hero", "hero.png"), ("other", "hero.png")}},
             )
+
+    def test_inventory_cache_reuses_all_roles_and_refreshes_when_source_changes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = [
+                story_line(1, "Hero's first phrase."),
+                {
+                    **story_line(2, "Other's shared media."),
+                    "voice_character": "Other",
+                    "portrait": "other.png",
+                },
+                {**story_line(3, "Missing hero."), "source_audio_status": "absent"},
+                {
+                    **story_line(4, "Not speakable."),
+                    "source_audio_status": "absent",
+                    "speakable": False,
+                },
+                {
+                    **story_line(5, "Missing other."),
+                    "voice_character": "Other",
+                    "portrait": "other.png",
+                    "source_audio_status": "absent",
+                },
+                story_line(6, "Hero's next phrase.", portrait="hero-alt.png", media_id=20),
+                {
+                    **story_line(7, "An unrequested bank owner."),
+                    "voice_character": "Third",
+                    "source_bank": "other_story.bnk",
+                },
+            ]
+            story = write_story(root / "story.jsonl", records)
+            digest = hashlib.sha256(story.read_bytes()).hexdigest()
+            cache_path = root / "reference-index.json"
+            expected = {
+                roles: _collect_story_voice_inventory(story, roles)
+                for roles in (("Hero",), ("Other",), ("OTHER", "hero"))
+            }
+            self.assertEqual(
+                _collect_story_voice_inventory(
+                    story, ["Hero"], reference_index_cache=(cache_path, digest)
+                ),
+                expected[("Hero",)],
+            )
+            self.assertTrue(cache_path.is_file())
+            with patch(
+                "r1999extractor.story_voice_candidates._scan_story_voice_inventory",
+                side_effect=AssertionError("A warm inventory must not scan the whole index"),
+            ):
+                for roles in (("Other",), ("OTHER", "hero")):
+                    with self.subTest(roles=roles):
+                        cached = _collect_story_voice_inventory(
+                            story, iter(roles), reference_index_cache=(cache_path, digest)
+                        )
+                        self.assertEqual(cached, expected[roles])
+            self.assertEqual(
+                [line.line_id for line in expected[("OTHER", "hero")][0]],
+                ["reverse1999:story:1", "reverse1999:story:2", "reverse1999:story:6"],
+            )
+            self.assertEqual(expected[("OTHER", "hero")][2], {"OTHER": 1, "hero": 1})
+            self.assertEqual(
+                expected[("Hero",)][5][("hero_story.bnk", 10)],
+                {("hero", "hero.png"), ("other", "other.png")},
+            )
+            records.append({**story_line(8, "A new other phrase."), "voice_character": "Other"})
+            write_story(story, records)
+            new_digest = hashlib.sha256(story.read_bytes()).hexdigest()
+            refreshed = _collect_story_voice_inventory(
+                story, ["Other"], reference_index_cache=(cache_path, new_digest)
+            )
+            self.assertEqual(refreshed, _collect_story_voice_inventory(story, ["Other"]))
+            self.assertNotEqual(refreshed, expected[("Other",)])
+            with patch(
+                "r1999extractor.story_voice_candidates._scan_story_voice_inventory",
+                side_effect=AssertionError("The refreshed inventory must also be reusable"),
+            ):
+                self.assertEqual(
+                    _collect_story_voice_inventory(
+                        story, ["Other"], reference_index_cache=(cache_path, new_digest)
+                    ),
+                    refreshed,
+                )
 
     def test_concurrent_preparation_limits_consumption_to_four_batches_of_eight(self):
         started = Barrier(4)

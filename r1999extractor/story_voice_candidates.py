@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from itertools import islice
@@ -65,6 +66,7 @@ from r1999extractor.wwise import (
 REPORT_SCHEMA = "r1999.story-voice-reference-candidates"
 REPORT_VERSION = 2
 SUPPORTED_REPORT_VERSIONS = frozenset({1, REPORT_VERSION})
+REFERENCE_INDEX_VERSION = 1
 
 STORY_LINE_ROUTE = "story_line_route"
 EXACT_BANK_UNROUTED_MEDIA = "exact_bank_unrouted_media"
@@ -111,7 +113,103 @@ def collect_story_voice_lines(story_index, roles):
     return _collect_story_voice_inventory(story_index, roles)[:2]
 
 
-def _collect_story_voice_inventory(story_index, roles):
+def _story_voice_portrait(record):
+    portrait = record.get("portrait")
+    return (portrait.strip() or None) if isinstance(portrait, str) else None
+
+
+def _story_voice_row(raw, number, story_index):
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise StoryVoiceCandidateError(f"Story index is not UTF-8: {story_index}") from error
+    except json.JSONDecodeError as error:
+        raise StoryVoiceCandidateError(
+            f"Story index line {number} is invalid JSON: {error}"
+        ) from error
+
+
+def _scan_story_voice_inventory(story_index, requested, *, record_offsets):
+    checksum = hashlib.sha256()
+    rows = []
+    offsets = {}
+    unvoiced = {}
+    bank_identities = {}
+    media_identities = {}
+    position = 0
+    try:
+        with story_index.open("rb") as source:
+            for number, raw in enumerate(source, start=1):
+                checksum.update(raw)
+                offset, position = position, position + len(raw)
+                record = _story_voice_row(raw, number, story_index)
+                if not isinstance(record, dict) or record.get("record_type") != "line":
+                    continue
+                character = str(record.get("voice_character") or "").strip()
+                key = normalize_character_name(character)
+                role = requested.get(key)
+                if record.get("source_audio_status") == "available":
+                    portrait = _story_voice_portrait(record)
+                    bank = str(record.get("source_bank") or "").strip()
+                    if bank and character:
+                        bank_identities.setdefault(bank, set()).add((key, portrait))
+                        media_ids = record.get("source_media_ids")
+                        if isinstance(media_ids, list):
+                            for media_id in media_ids:
+                                if type(media_id) is int and media_id >= 0:
+                                    media_identities.setdefault((bank, media_id), set()).add(
+                                        (key, portrait)
+                                    )
+                    if record_offsets or role is not None:
+                        offsets.setdefault(key, []).append((number, offset))
+                    if role is not None:
+                        rows.append((number, role, record))
+                elif (record_offsets or role is not None) and record.get("speakable") is not False:
+                    identity = (key, _story_voice_portrait(record))
+                    unvoiced[identity] = unvoiced.get(identity, 0) + 1
+    except OSError as error:
+        raise StoryVoiceCandidateError(
+            f"Unable to read story index {story_index}: {error}"
+        ) from error
+    return rows, checksum.hexdigest(), offsets, unvoiced, bank_identities, media_identities
+
+
+def _load_story_voice_inventory(story_index, requested, cache_path, expected_sha256):
+    try:
+        saved = json.loads(cache_path.read_bytes())
+        if (
+            saved.get("version") != REFERENCE_INDEX_VERSION
+            or saved.get("story_index_sha256") != expected_sha256
+        ):
+            return None
+        offsets = saved["offsets"]
+        needed = sorted(
+            (number, offset, role)
+            for key, role in requested.items()
+            for number, offset in offsets.get(key, ())
+        )
+        rows = []
+        with story_index.open("rb") as source:
+            for number, offset, role in needed:
+                source.seek(offset)
+                rows.append(
+                    (number, role, _story_voice_row(source.readline(), number, story_index))
+                )
+        unvoiced = {(key, portrait): count for key, portrait, count in saved["unvoiced"]}
+        bank_identities = {
+            bank: {tuple(owner) for owner in owners}
+            for bank, owners in saved["bank_identities"].items()
+        }
+        media_identities = {
+            (bank, media_id): {tuple(owner) for owner in owners}
+            for bank, media_id, owners in saved["media_identities"]
+        }
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, StoryVoiceCandidateError):
+        return None
+    return rows, expected_sha256, offsets, unvoiced, bank_identities, media_identities
+
+
+def _collect_story_voice_inventory(story_index, roles, *, reference_index_cache=None):
     story_index = Path(story_index).expanduser().resolve()
     requested = {}
     for role in roles:
@@ -124,56 +222,38 @@ def _collect_story_voice_inventory(story_index, roles):
         requested[key] = role
     if not requested:
         raise StoryVoiceCandidateError("At least one --role is required")
-    try:
-        payload = story_index.read_bytes()
-    except OSError as error:
-        raise StoryVoiceCandidateError(
-            f"Unable to read story index {story_index}: {error}"
-        ) from error
+    inventory = None
+    if reference_index_cache is not None:
+        cache_path, expected_sha256 = reference_index_cache
+        inventory = _load_story_voice_inventory(story_index, requested, cache_path, expected_sha256)
+    if inventory is None:
+        inventory = _scan_story_voice_inventory(
+            story_index, requested, record_offsets=reference_index_cache is not None
+        )
+        if reference_index_cache is not None and inventory[1] == expected_sha256:
+            _, digest, offsets, unvoiced, banks, media = inventory
+            with suppress(OSError):
+                atomic_write_json(
+                    cache_path,
+                    {
+                        "version": REFERENCE_INDEX_VERSION,
+                        "story_index_sha256": digest,
+                        "offsets": offsets,
+                        "unvoiced": [
+                            (key, portrait, count) for (key, portrait), count in unvoiced.items()
+                        ],
+                        "bank_identities": {bank: list(owners) for bank, owners in banks.items()},
+                        "media_identities": [
+                            (bank, media_id, list(owners))
+                            for (bank, media_id), owners in media.items()
+                        ],
+                    },
+                    indent=None,
+                )
+    rows, digest, offsets, unvoiced, bank_identities, media_identities = inventory
     lines = []
     seen = set()
-    observed_roles = set()
-    character_counts = {role: 0 for role in requested.values()}
-    portrait_counts = {}
-    bank_identities = {}
-    media_identities = {}
-    try:
-        decoded = payload.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise StoryVoiceCandidateError(f"Story index is not UTF-8: {story_index}") from error
-    for number, raw in enumerate(decoded.splitlines(), start=1):
-        try:
-            record = json.loads(raw)
-        except json.JSONDecodeError as error:
-            raise StoryVoiceCandidateError(
-                f"Story index line {number} is invalid JSON: {error}"
-            ) from error
-        if not isinstance(record, dict) or record.get("record_type") != "line":
-            continue
-        character = str(record.get("voice_character") or "").strip()
-        key = normalize_character_name(character)
-        portrait = (
-            str(record["portrait"]).strip()
-            if isinstance(record.get("portrait"), str) and str(record["portrait"]).strip()
-            else None
-        )
-        available = record.get("source_audio_status") == "available"
-        bank = str(record.get("source_bank") or "").strip()
-        if available and bank and character:
-            bank_identities.setdefault(bank, set()).add((key, portrait))
-            media_ids = record.get("source_media_ids")
-            if isinstance(media_ids, list):
-                for media_id in media_ids:
-                    if type(media_id) is int and media_id >= 0:
-                        media_identities.setdefault((bank, media_id), set()).add((key, portrait))
-        role = requested.get(key)
-        if role is not None and record.get("speakable") is not False and not available:
-            character_counts[role] += 1
-            identity = (role, portrait)
-            portrait_counts[identity] = portrait_counts.get(identity, 0) + 1
-        if role is None or not available:
-            continue
-        observed_roles.add(key)
+    for number, role, record in rows:
         text = _required_text(record.get("text"), f"Story line {number} text")
         text_sha256 = _required_text(record.get("text_sha256"), f"Story line {number} text_sha256")
         if hashlib.sha256(text.encode("utf-8")).hexdigest() != text_sha256:
@@ -190,9 +270,9 @@ def _collect_story_voice_inventory(story_index, roles):
             raise StoryVoiceCandidateError(f"Story line {number} has no valid installed media IDs")
         line = StoryVoiceLine(
             line_id=_required_text(record.get("line_id"), f"Story line {number} ID"),
-            character=requested[key],
+            character=role,
             speaker=_required_text(record.get("speaker"), f"Story line {number} speaker"),
-            portrait=portrait,
+            portrait=_story_voice_portrait(record),
             text=text,
             text_sha256=text_sha256,
             source_audio_id=_required_text(
@@ -231,14 +311,20 @@ def _collect_story_voice_inventory(story_index, roles):
             )
         seen.add(identity)
         lines.append(line)
-    missing = [requested[key] for key in requested if key not in observed_roles]
+    missing = [role for key, role in requested.items() if key not in offsets]
     if missing:
         raise StoryVoiceCandidateError(
             "No installed same-speaker story audio found for: " + ", ".join(missing)
         )
+    character_counts = dict.fromkeys(requested.values(), 0)
+    portrait_counts = {}
+    for (key, portrait), count in unvoiced.items():
+        if (role := requested.get(key)) is not None:
+            character_counts[role] += count
+            portrait_counts[role, portrait] = count
     return (
         tuple(lines),
-        hashlib.sha256(payload).hexdigest(),
+        digest,
         character_counts,
         portrait_counts,
         bank_identities,
@@ -436,6 +522,7 @@ def build_story_voice_candidates(
     include_unlinked_bank_media=False,
     playable_speech_only=False,
     reuse_published_references=False,
+    reference_index_cache=None,
     reference_admission_policy="transcript-bound",
     progress: SourceAudioProgressCallback | None = None,
 ):
@@ -451,7 +538,9 @@ def build_story_voice_candidates(
         portrait_affected,
         bank_identities,
         media_identities,
-    ) = _collect_story_voice_inventory(story_index, roles)
+    ) = _collect_story_voice_inventory(
+        story_index, roles, reference_index_cache=reference_index_cache
+    )
     if playable_speech_only:
         lines = tuple(
             line
