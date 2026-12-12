@@ -30,6 +30,13 @@ def index_signature(path):
     return _signature(path.stat(follow_symlinks=False))
 
 
+def _matches_path(opened, expected):
+    # On Windows stat() can report birth time for ctime while fstat() reports change time.
+    if os.name == "nt":
+        return opened[:-1] == expected[:-1]
+    return opened == expected
+
+
 def reusable_index_signature(path):
     if os.name != "posix":
         return None
@@ -85,10 +92,11 @@ def verified_index_sha256(path, signature):
         except (OSError, ValueError):
             pass
     with _regular_binary(path) as source:
-        if _signature(os.fstat(source.fileno())) != signature:
+        opened = _signature(os.fstat(source.fileno()))
+        if not _matches_path(opened, signature):
             raise ValueError("Index checksum source changed while it was read")
         checksum = hashlib.file_digest(source, "sha256").hexdigest()
-        if _signature(os.fstat(source.fileno())) != signature:
+        if _signature(os.fstat(source.fileno())) != opened:
             raise ValueError("Index checksum source changed while it was read")
     if index_signature(path) != signature:
         raise ValueError("Index checksum source changed while it was read")
