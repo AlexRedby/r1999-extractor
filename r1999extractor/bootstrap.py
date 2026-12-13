@@ -51,7 +51,11 @@ from r1999extractor.story_index import (
     resolve_story_audio,
     write_story_index,
 )
-from r1999extractor.story_portraits import StoryPortraitError, extract_story_portraits
+from r1999extractor.story_portraits import (
+    StoryPortraitError,
+    extract_story_portraits,
+    prepare_story_portraits,
+)
 from r1999extractor.story_voice_candidates import (
     REPORT_SCHEMA,
     SUPPORTED_REPORT_VERSIONS,
@@ -394,6 +398,10 @@ def _publish_player_voice_manifest(
 
 def _prepare_player_portraits(story_index, portraits, *, progress=None):
     try:
+        if (Path(story_index).resolve().parent / "portraits" / "characters.json").exists():
+            # Structured imports own portrait preparation, including missing-source
+            # retries. Their prefixed PNGs are independent of legacy voice evidence.
+            return {}
         with Path(story_index).open(encoding="utf-8") as source:
             metadata = json.loads(next(source))
         if not isinstance(metadata, dict):
@@ -560,6 +568,17 @@ def bootstrap_local_artifacts(
     audit = audit_story_like_tables(language, tables)
     audit.update({"schema": "r1999.story-source-audit", "schema_version": 1})
     audit_path = atomic_write_json(output / "story-source-audit.json", audit, sort_keys=True)
+    progress("Preparing character portraits")
+    try:
+        prepare_story_portraits(story_path, progress=source_progress)
+    except (OSError, ValueError, StoryPortraitError) as error:
+        # Optional artwork must never block importing the story itself.
+        warning = getattr(discovery_logger, "warning", None)
+        if callable(warning):
+            warning("Unable to prepare optional character portraits: %s", error)
+        elif callable(discovery_logger):
+            discovery_logger(f"Unable to prepare optional character portraits: {error}")
+        report_source_audio_progress(source_progress, "portraits", 0, 0, "publishing")
     return {
         "bank_index": bank_index_path,
         "catalog": catalog_path,

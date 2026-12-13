@@ -12,6 +12,7 @@ import numpy as np
 from r1999extractor.bootstrap import (
     PLAYER_VOICE_CANDIDATES_FIELD,
     BootstrapError,
+    _prepare_player_portraits,
     _publish_player_voice_manifest,
     bootstrap_local_artifacts,
     main,
@@ -37,6 +38,21 @@ from tests.test_voice_reference_quality import write_wav
 
 
 class BootstrapTest(unittest.TestCase):
+    def test_structured_import_never_starts_legacy_per_voice_portrait_scan(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "portraits").mkdir()
+            (root / "portraits" / "characters.json").write_text("{}")
+            with patch(
+                "r1999extractor.bootstrap.extract_story_portraits",
+                side_effect=AssertionError("legacy scan"),
+            ):
+                for name in ("story-index.jsonl", "narrator-index.jsonl"):
+                    with self.subTest(index=name):
+                        self.assertEqual(
+                            _prepare_player_portraits(root / name, ("308001.png",)), {}
+                        )
+
     def test_publishes_audio_only_paused_reference_with_retained_silence_warning(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -609,7 +625,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertNotIn("generation_queue", result)
         self.assertNotIn("generation_item_count", result)
         self.assertFalse((root / "local/reverse1999/generation-queue.jsonl").exists())
-        self.assertEqual(progress[-1], "Auditing story source coverage")
+        self.assertEqual(progress[-1], "Preparing character portraits")
         self.assertFalse(any("generation" in message.casefold() for message in progress))
         self.assertEqual(
             [
@@ -626,6 +642,8 @@ class BootstrapTest(unittest.TestCase):
                 ("story-assets", 1, 1, "analyzing"),
                 ("artifacts", 0, 0, "analyzing"),
                 ("artifacts", 0, 0, "publishing"),
+                ("portraits", 0, 0, "analyzing"),
+                ("portraits", 0, 0, "publishing"),
             ],
         )
 

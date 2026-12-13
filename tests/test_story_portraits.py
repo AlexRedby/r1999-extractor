@@ -5,13 +5,16 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from PIL import Image
 
 from r1999extractor.story_portraits import (
     PORTRAIT_BUNDLE_NAMES,
     StoryPortraitError,
+    existing_story_portraits,
     extract_story_portraits,
+    prepare_story_portraits,
 )
 
 
@@ -444,6 +447,317 @@ class StoryPortraitTest(unittest.TestCase):
             )
 
         self.assertEqual(set(result), {"314601.png"})
+
+
+class PreparedStoryPortraitTest(unittest.TestCase):
+    def fixture(self, root):
+        bundles = root / "game" / "bundles"
+        bundles.mkdir(parents=True)
+        selected = bundle_name("singlebg/headicon_small_patch")
+        (bundles / selected).write_bytes(b"current")
+        (bundles / "unrelated.dat").write_bytes(b"unrelated")
+        room = bundle_name("singlebg/headicon_room")
+        (bundles / room).write_bytes(b"chibi")
+        write_manifest(
+            bundles,
+            [
+                {
+                    "abName": "singlebg/headicon_room",
+                    "assets": ["singlebg/headicon_room/308001.png"],
+                },
+                {
+                    "abName": "singlebg/headicon_small_patch",
+                    "assets": [
+                        "singlebg/headicon_small/308001.png",
+                        "singlebg/headicon_small/308002.png",
+                        "singlebg/headicon_small/500101.png",
+                        "singlebg/headicon_small/500102.png",
+                    ],
+                },
+            ],
+        )
+        story = root / "export" / "story-index.jsonl"
+        story.parent.mkdir()
+        story.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in [
+                    {"record_type": "metadata", "source_bundle": str(bundles / "story.dat")},
+                    {
+                        "record_type": "line",
+                        "speaker": "Kakania",
+                        "portrait": "500101.png",
+                        "audio_status": "no_audio",
+                    },
+                    {"record_type": "line", "speaker": "Wand Lady", "portrait": "unknown.png"},
+                    {"record_type": "line", "speaker": "Unsafe", "portrait": "../bad.png"},
+                ]
+            )
+            + "\n"
+        )
+
+        def skin(identity, character, name, head):
+            row = [None] * 26
+            row[0], row[5], row[1], row[25] = identity, character, name, head
+            return row
+
+        config = (
+            {"k": "Kakania", "npc": "Wand Lady", "amb": "Conflicting"},
+            {
+                "json_character": [[3080, "k", "K", 308001]],
+                "json_skin": [
+                    skin(308001, 3080, "k", "308001"),
+                    skin(308002, 3080, "k", "308002"),
+                    skin(500101, 0, "npc", "500101"),
+                    skin(500102, 0, "amb", "500101"),
+                    skin(500103, 0, "amb", "500102"),
+                ],
+            },
+        )
+        return story, bundles, selected, config
+
+    def test_unvoiced_config_defaults_variants_and_namespace_are_independent(self):
+        with TemporaryDirectory() as temporary:
+            story, bundles, selected, config = self.fixture(Path(temporary))
+            calls, events = [], []
+
+            def loader(path):
+                calls.append(path.name)
+                return FakeEnvironment(
+                    *(
+                        FakeSprite(name, "purple")
+                        for name in ("308001", "308002", "500101", "500102")
+                    )
+                )
+
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch("r1999extractor.story_portraits._load_environment", side_effect=loader),
+            ):
+                manifest = prepare_story_portraits(story, progress=events.append)
+            document = json.loads(manifest.read_text())
+            self.assertEqual(document["schema"], "r1999.story-portraits")
+            self.assertEqual(
+                document["story_index_sha256"], hashlib.sha256(story.read_bytes()).hexdigest()
+            )
+            self.assertEqual(
+                document["characters"],
+                {"Kakania": "story-308001.png", "Wand Lady": "story-500101.png"},
+            )
+            self.assertEqual(calls, [selected])
+            self.assertIn("story-308002.png", document["portraits"])
+            self.assertNotIn("story-unknown.png", document["portraits"])
+            self.assertTrue(all(event["stage"] == "portraits" for event in events))
+            self.assertEqual(events[-1]["state"], "publishing")
+            for filename, digest in document["portraits"].items():
+                self.assertEqual(
+                    hashlib.sha256((manifest.parent / filename).read_bytes()).hexdigest(), digest
+                )
+
+    def test_cache_skips_extraction_and_invalidates_changed_source_or_png(self):
+        with TemporaryDirectory() as temporary:
+            story, bundles, selected, config = self.fixture(Path(temporary))
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch(
+                    "r1999extractor.story_portraits._load_environment",
+                    return_value=FakeEnvironment(
+                        *(
+                            FakeSprite(name, "purple")
+                            for name in ("308001", "308002", "500101", "500102")
+                        )
+                    ),
+                ) as load,
+            ):
+                manifest = prepare_story_portraits(story)
+                self.assertEqual(existing_story_portraits(story), manifest)
+                self.assertEqual(prepare_story_portraits(story), manifest)
+                self.assertEqual(load.call_count, 1)
+                (manifest.parent / "story-308001.png").write_bytes(b"corrupt")
+                self.assertIsNone(existing_story_portraits(story))
+                prepare_story_portraits(story)
+                (bundles / selected).write_bytes(b"updated source")
+                self.assertIsNone(existing_story_portraits(story))
+                prepare_story_portraits(story)
+                story.write_text(story.read_text() + json.dumps({"portrait": "new.png"}) + "\n")
+                self.assertIsNone(existing_story_portraits(story))
+
+    def test_no_manifest_uses_only_known_head_bundles(self):
+        with TemporaryDirectory() as temporary:
+            story, bundles, selected, config = self.fixture(Path(temporary))
+            (bundles.parent / "configs" / "allmanifest.dat").unlink()
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch("r1999extractor.story_portraits._load_environment") as load,
+            ):
+                manifest = prepare_story_portraits(story)
+            load.assert_not_called()
+            self.assertEqual(json.loads(manifest.read_text())["portraits"], {})
+
+    def test_output_directory_or_file_symlinks_are_never_written(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            story, bundles, selected, config = self.fixture(root)
+            target = root / "outside"
+            target.mkdir()
+            output = story.parent / "portraits"
+            output.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(StoryPortraitError, "symlink"):
+                prepare_story_portraits(story)
+            self.assertEqual(list(target.iterdir()), [])
+            output.unlink()
+            output.mkdir()
+            protected = target / "original"
+            protected.write_bytes(b"untouched")
+            (output / "story-308001.png").symlink_to(protected)
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch(
+                    "r1999extractor.story_portraits._load_environment",
+                    return_value=FakeEnvironment(FakeSprite("308001", "purple")),
+                ),
+            ):
+                with self.assertRaisesRegex(StoryPortraitError, "symlink"):
+                    prepare_story_portraits(story)
+            self.assertEqual(protected.read_bytes(), b"untouched")
+
+    def test_source_update_before_publication_preserves_previous_manifest(self):
+        with TemporaryDirectory() as temporary:
+            story, bundles, selected, config = self.fixture(Path(temporary))
+            output = story.parent / "portraits"
+            output.mkdir()
+            old = output / "characters.json"
+            old.write_text("old manifest")
+
+            def changed(path):
+                path.write_bytes(b"updated during reading")
+                return FakeEnvironment(FakeSprite("308001", "purple"))
+
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch("r1999extractor.story_portraits._load_environment", side_effect=changed),
+            ):
+                with self.assertRaisesRegex(StoryPortraitError, "changed"):
+                    prepare_story_portraits(story)
+            self.assertEqual(old.read_text(), "old manifest")
+
+    def test_base_asset_requires_current_resource_md5_and_invalidates_when_replaced(self):
+        for valid in (False, True):
+            with self.subTest(valid=valid), TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                story, bundles, selected, config = self.fixture(root)
+                payload = (bundles / selected).read_bytes()
+                (bundles / selected).unlink()
+                base = root / "packaged"
+                (base / "bundles").mkdir(parents=True)
+                candidate = base / "bundles" / selected
+                candidate.write_bytes(payload if valid else b"old one")
+                with gzip.open(bundles.parent / "configs" / "resinfo.dat", "wt") as stream:
+                    json.dump(
+                        {
+                            "main": {
+                                "bundles/" + selected: {
+                                    "size": len(payload),
+                                    "md5": hashlib.md5(payload, usedforsecurity=False).hexdigest(),
+                                }
+                            }
+                        },
+                        stream,
+                    )
+                with (
+                    patch(
+                        "r1999extractor.story_portraits.game_resource_roots", return_value=(base,)
+                    ),
+                    patch(
+                        "r1999extractor.story_portraits.load_config_directory", return_value=config
+                    ),
+                    patch(
+                        "r1999extractor.story_portraits._load_environment",
+                        return_value=FakeEnvironment(
+                            *(
+                                FakeSprite(name, "purple")
+                                for name in ("308001", "308002", "500101", "500102")
+                            )
+                        ),
+                    ) as load,
+                ):
+                    manifest = prepare_story_portraits(story)
+                document = json.loads(manifest.read_text())
+                self.assertEqual("story-308001.png" in document["portraits"], valid)
+                if valid:
+                    load.assert_called_once_with(candidate)
+                    self.assertEqual(existing_story_portraits(story), manifest)
+                else:
+                    load.assert_not_called()
+                candidate.write_bytes(b"new base revision")
+                self.assertIsNone(existing_story_portraits(story))
+
+    def test_incomplete_configuration_and_malformed_cache_remain_retryable(self):
+        from r1999extractor.reverse1999_config import Reverse1999ConfigError
+
+        with TemporaryDirectory() as temporary:
+            story, bundles, selected, config = self.fixture(Path(temporary))
+            with (
+                patch(
+                    "r1999extractor.story_portraits.load_config_directory",
+                    side_effect=Reverse1999ConfigError("unavailable"),
+                ),
+                patch(
+                    "r1999extractor.story_portraits._load_environment",
+                    return_value=FakeEnvironment(FakeSprite("308001", "purple")),
+                ),
+            ):
+                manifest = prepare_story_portraits(story)
+            self.assertIsNone(existing_story_portraits(story))
+            for invalid in ([], 1, None):
+                manifest.write_text(json.dumps(invalid))
+                self.assertIsNone(existing_story_portraits(story))
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch(
+                    "r1999extractor.story_portraits._load_environment",
+                    return_value=FakeEnvironment(
+                        *(
+                            FakeSprite(name, "purple")
+                            for name in ("308001", "308002", "500101", "500102")
+                        )
+                    ),
+                ),
+            ):
+                prepare_story_portraits(story)
+            self.assertEqual(existing_story_portraits(story), manifest)
+            # A cache hit must not parse manifests, load configs or hash PNG bytes.
+            with (
+                patch(
+                    "r1999extractor.story_portraits._manifest_portrait_bundles",
+                    side_effect=AssertionError("manifest parsed"),
+                ),
+                patch(
+                    "r1999extractor.story_portraits.load_config_directory",
+                    side_effect=AssertionError("config loaded"),
+                ),
+                patch(
+                    "r1999extractor.story_portraits.sha256_file",
+                    side_effect=AssertionError("PNG hashed"),
+                ),
+            ):
+                self.assertEqual(prepare_story_portraits(story), manifest)
+
+    def test_conflicting_sprite_names_and_manifest_routes_are_omitted(self):
+        with TemporaryDirectory() as temporary:
+            story, bundles, selected, config = self.fixture(Path(temporary))
+            with (
+                patch("r1999extractor.story_portraits.load_config_directory", return_value=config),
+                patch(
+                    "r1999extractor.story_portraits._load_environment",
+                    return_value=FakeEnvironment(
+                        FakeSprite("308001", "purple"), FakeSprite("308001", "red")
+                    ),
+                ),
+            ):
+                manifest = prepare_story_portraits(story)
+            self.assertNotIn("story-308001.png", json.loads(manifest.read_text())["portraits"])
+            self.assertIsNone(existing_story_portraits(story))
 
 
 if __name__ == "__main__":
