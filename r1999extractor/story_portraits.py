@@ -8,7 +8,7 @@ import io
 import json
 import re
 import zlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from vntts_artifacts.atomic_io import atomic_write_bytes, atomic_write_json
 from vntts_artifacts.file_integrity import sha256_file
@@ -400,7 +400,7 @@ def _inventory_matches(bundle_directory, saved):
         return False
     root = _inventory_root(bundle_directory)
     current_configs = {
-        str(path.relative_to(root))
+        path.relative_to(root).as_posix()
         for path in (bundle_directory.parent / "configs").glob("datacfg_*.dat")
     }
     saved_configs = {name for name in saved if Path(name).name.startswith("datacfg_")}
@@ -422,7 +422,9 @@ def _source_inventory(bundle_directory, routes):
             for name in (STORY_HEAD_DIRECTORY, STORY_HEAD_DIRECTORY + "_basics")
         }
     paths.extend(bundle_directory / name for name in sorted(names))
-    return _file_signatures(relative_root, [str(path.relative_to(relative_root)) for path in paths])
+    return _file_signatures(
+        relative_root, [path.relative_to(relative_root).as_posix() for path in paths]
+    )
 
 
 def extract_story_portraits(
@@ -547,9 +549,10 @@ def _portrait_bundles_from_manifest(manifest, requested, asset_directory):
                 return None
             bundle = hashlib.md5(name.encode("utf-8"), usedforsecurity=False).hexdigest() + ".dat"
             for asset in assets:
-                filename = Path(asset).name
+                asset_path = PurePosixPath(asset)
+                filename = asset_path.name
                 if (requested is None or filename in requested) and (
-                    asset_directory is None or str(Path(asset).parent) == asset_directory
+                    asset_directory is None or asset_path.parent.as_posix() == asset_directory
                 ):
                     bundles.setdefault(filename, set()).add(bundle)
         return bundles
@@ -563,7 +566,7 @@ def _safe_asset_path(value):
         bool(path.parts)
         and value == value.strip()
         and "\\" not in value
-        and not path.is_absolute()
+        and not path.anchor
         and ".." not in path.parts
     )
 

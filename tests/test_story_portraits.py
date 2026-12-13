@@ -3,7 +3,7 @@ import hashlib
 import json
 import unittest
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -11,7 +11,9 @@ from PIL import Image
 
 from r1999extractor.story_portraits import (
     PORTRAIT_BUNDLE_NAMES,
+    STORY_HEAD_DIRECTORY,
     StoryPortraitError,
+    _portrait_bundles_from_manifest,
     existing_story_portraits,
     extract_story_portraits,
     prepare_story_portraits,
@@ -516,6 +518,16 @@ class PreparedStoryPortraitTest(unittest.TestCase):
         )
         return story, bundles, selected, config
 
+    def test_story_manifest_names_are_independent_of_host_path_separators(self):
+        with TemporaryDirectory() as temporary:
+            _, bundles, selected, _ = self.fixture(Path(temporary))
+            manifest = bundles.parent / "configs" / "allmanifest.dat"
+            with patch("r1999extractor.story_portraits.Path", PureWindowsPath):
+                routes = _portrait_bundles_from_manifest(
+                    manifest, {"308001.png"}, STORY_HEAD_DIRECTORY
+                )
+            self.assertEqual(routes, {"308001.png": {selected}})
+
     def test_unvoiced_config_defaults_variants_and_namespace_are_independent(self):
         with TemporaryDirectory() as temporary:
             story, bundles, selected, config = self.fixture(Path(temporary))
@@ -536,6 +548,9 @@ class PreparedStoryPortraitTest(unittest.TestCase):
             ):
                 manifest = prepare_story_portraits(story, progress=events.append)
             document = json.loads(manifest.read_text())
+            saved = json.loads((manifest.parent / "characters.sources.json").read_text())
+            self.assertIn(f"bundles/{selected}", saved["source_files"])
+            self.assertIn("configs/allmanifest.dat", saved["source_files"])
             self.assertEqual(document["schema"], "r1999.story-portraits")
             self.assertEqual(
                 document["story_index_sha256"], hashlib.sha256(story.read_bytes()).hexdigest()
