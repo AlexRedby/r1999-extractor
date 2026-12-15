@@ -317,13 +317,23 @@ def parse_story_document(
         speakable, filter_reason = classify_speakable_english(text, chapter)
         if not speakable and not include_non_speakable:
             continue
-        speaker = _localized(payload[11], language_index) or "Narrator"
         try:
             sequence = int(step[0])
         except (TypeError, ValueError):
             sequence = position
         portrait = payload[13].strip() if isinstance(payload[13], str) else ""
         source_voice_id = payload[14].strip() if isinstance(payload[14], str) else ""
+        speaker = _localized(payload[11], language_index) or "Narrator"
+        # Ordinary story steps can retain a name and its secondary label after
+        # the nameplate is disabled. Both labels off also occurs in direct speech.
+        if (
+            payload[0] in (1, 2)
+            and payload[9] is False
+            and payload[10] is True
+            and not portrait
+            and source_voice_id in ("", "0")
+        ):
+            speaker = "Narrator"
         display_seconds = None
         if isinstance(payload[1], list) and len(payload[1]) > language_index:
             value = payload[1][language_index]

@@ -229,6 +229,47 @@ class StoryIndexTest(unittest.TestCase):
         self.assertEqual(lines[1].speaker, "Narrator")
         self.assertEqual(lines[1].kind, "narration")
 
+    def test_hidden_name_on_narration_does_not_change_the_following_speaker(self):
+        direction = payload("Narcissus", "The wind snatches her map.")
+        direction[0], direction[9], direction[10] = 1, False, True
+        reaction = payload("Narcissus", "My map!")
+        reaction[0], reaction[9], reaction[10] = 1, True, False
+        steps = [
+            [19, "step", direction, None, None, [story_audio_cue(500526)]],
+            [124, "step", reaction],
+        ]
+        wind, reply = parse_story_document(
+            ["title", "", steps], "json_story_step_315705", group_document=[[[19, 124, ""]], []]
+        )
+
+        self.assertEqual(
+            (wind.kind, wind.speaker, wind.voice_character), ("narration", "Narrator", "Narrator")
+        )
+        self.assertEqual(wind.story_audio_cues[0].source_audio_id, "500526")
+        self.assertEqual(reply.previous_text, wind.text)
+        self.assertEqual(
+            (reply.kind, reply.speaker, reply.voice_character),
+            ("dialogue", "Narcissus", "Narcissus"),
+        )
+
+    def test_hidden_name_requires_unambiguous_narration_metadata(self):
+        for kind, show_name, show_secondary, portrait, voice, expected in (
+            (2, False, True, "", "0", "Narrator"),
+            (1, True, True, "", "", "Speaker"),
+            (1, None, True, "", "", "Speaker"),
+            (1, False, False, "", "", "Speaker"),
+            (1, False, True, "1.png", "", "Speaker"),
+            (1, False, True, "", "123", "Speaker"),
+            (6, False, True, "", "", "Speaker"),
+        ):
+            row = payload("Speaker", "A line.", portrait=portrait, voice=voice)
+            row[0], row[9], row[10] = kind, show_name, show_secondary
+            with self.subTest(payload=row):
+                (line,) = parse_story_document(
+                    ["", "", [[1, "step", row]]], "json_story_step_24006"
+                )
+                self.assertEqual(line.speaker, expected)
+
     def test_preserves_ordered_story_audio_cues_separately_from_voice(self):
         document = [
             "title",

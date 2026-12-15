@@ -2,4 +2,4 @@
 
 __version__ = "0.1.0"
 
-STORY_TEXT_POLICY = "localized-link-titles-episode-continuations-v2"
+STORY_TEXT_POLICY = "hidden-name-narration-v3"
