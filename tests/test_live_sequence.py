@@ -69,6 +69,22 @@ def choice(text, target):
 
 
 class Reverse1999LiveSequenceTest(unittest.TestCase):
+    def test_positioned_subtitle_coordinates_do_not_turn_silence_into_a_wait(self):
+        document = story_document()
+        for step, text in zip(document[2][1:], ("0,0#Hello.", "-12,5#<b>...</b>", "8,-2#")):
+            values = step[2]
+            values[0], values[3], values[15][2] = 5, 12, text
+        chapter = build_live_sequence_chapter(
+            document,
+            "json_story_step_314601",
+            {"reverse1999:314601:2"},
+            group_document=story_group(),
+        )
+        self.assertEqual(
+            [event["kind"] for event in chapter["events"]],
+            ["transition", "speech", "silent", "transition"],
+        )
+
     def test_symbol_only_dialogue_is_silent_with_its_explicit_successor(self):
         for text in ("...?!", "...!", "？！", "—…", "♪ ♫", "※", "« »", " ⋯ "):
             with self.subTest(text=text):

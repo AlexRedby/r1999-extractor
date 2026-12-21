@@ -735,6 +735,43 @@ class StoryIndexTest(unittest.TestCase):
         self.assertEqual(all_lines[0].filter_reason, "no_latin_text")
         self.assertEqual(classify_speakable_english("over", "128"), (False, "test_asset"))
 
+    def test_positioned_subtitles_drop_coordinates_before_hashing_and_context(self):
+        first = payload(
+            "Chorus", "7,77#<color=#FF0000><size=55>Morgan le Fay.</size></color>", voice="42"
+        )
+        second = payload("Chorus", ' -427,220#<size=56>"A witch."</size>')
+        third = payload("Chorus", "163,-54#Room #1 at 7,77#.")
+        for values in (first, second, third):
+            values[0], values[3] = 5, 12
+        document = [
+            "title",
+            "",
+            [[n, "", values] for n, values in enumerate((first, second, third), 1)],
+        ]
+        lines = add_story_context(parse_story_document(document, "json_story_step_101426"))
+        self.assertEqual(
+            [line.text for line in lines], ["Morgan le Fay.", '"A witch."', "Room #1 at 7,77#."]
+        )
+        self.assertEqual(lines[0].line_id, "reverse1999:101426:1")
+        self.assertEqual(lines[0].source_voice_id, "42")
+        self.assertEqual(lines[0].text_sha256, text_sha256("Morgan le Fay."))
+        self.assertEqual(lines[1].previous_text, lines[0].text)
+        self.assertEqual(lines[1].next_text, lines[2].text)
+
+    def test_coordinate_syntax_is_specific_to_positioned_subtitles(self):
+        for kind, layout, text in (
+            (1, 0, "7,77#Keep this code."),
+            (5, 2, "7,77#Keep this code."),
+            (5, 12, "7#Keep this number."),
+            (5, 12, "7,77 miles to go."),
+            (5, 12, "Keep #1 and 2,3# in the text."),
+        ):
+            with self.subTest(kind=kind, layout=layout, text=text):
+                values = payload("Speaker", text)
+                values[0], values[3] = kind, layout
+                (line,) = parse_story_document(["", "", [[1, "", values]]], "json_story_step_1001")
+                self.assertEqual(line.text, text)
+
     def test_strips_rich_text_and_adds_neighbor_context(self):
         lines = parse_story_document(
             [

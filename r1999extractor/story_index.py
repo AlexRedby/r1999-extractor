@@ -54,6 +54,7 @@ story_bundle_filename = f"{hashlib.md5(story_asset_name.encode()).hexdigest()}.d
 default_output = get_local_data_directory() / "reverse1999" / "story-index.jsonl"
 _MAX_STORY_DISCOVERY_LOG_PATHS = 20
 rich_text_pattern = re.compile(r"<[^>]*>")
+_position_prefix = re.compile(r"^[+-]?[0-9]+,[+-]?[0-9]+#")
 hero_story_link_pattern = re.compile(r"\[([0-9]+)\]")
 latin_pattern = re.compile(r"[A-Za-z]")
 cjk_pattern = re.compile(r"[\u3400-\u9fff]")
@@ -156,6 +157,17 @@ def _localized(value, language_index):
 def clean_story_text(value):
     value = rich_text_pattern.sub("", str(value))
     return " ".join(value.split())
+
+
+def story_step_text(payload, language_index):
+    """Return the visible text of a localized Unity dialogue step."""
+    if len(payload) <= 15:
+        return ""
+    text = _localized(payload[15], language_index)
+    if payload[0] == 5 and payload[3] == 12:
+        # Positioned subtitles optionally store x,y# before the rich text.
+        text = _position_prefix.sub("", text)
+    return clean_story_text(text)
 
 
 def classify_speakable_english(text, chapter):
@@ -305,15 +317,12 @@ def parse_story_document(
         if not isinstance(step, list) or len(step) < 3 or not isinstance(step[2], list):
             continue
         payload = step[2]
-        if len(payload) <= 15:
-            continue
-        if payload[0] in (0, 10):
+        if not payload or payload[0] in (0, 10):
             # None hides editor text; BgEffStack is skipped by the game controller.
             continue
-        raw_text = _localized(payload[15], language_index)
-        if not raw_text:
+        text = story_step_text(payload, language_index)
+        if not text:
             continue
-        text = clean_story_text(raw_text)
         speakable, filter_reason = classify_speakable_english(text, chapter)
         if not speakable and not include_non_speakable:
             continue

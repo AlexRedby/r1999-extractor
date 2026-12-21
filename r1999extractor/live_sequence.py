@@ -25,8 +25,8 @@ from r1999extractor.story_graph import StoryGraphError, ordered_step_ids, parse_
 from r1999extractor.story_index import (
     Reverse1999StoryError,
     _load_unity_environment,
-    clean_story_text,
     find_story_bundle,
+    story_step_text,
 )
 
 
@@ -61,7 +61,7 @@ def build_live_sequence_chapter(
         seen_sequences.add(sequence)
         payload = step[2]
         dialogue_hidden = bool(payload) and payload[0] in (0, 10)
-        text = "" if dialogue_hidden else _localized(payload, 15, language_index)
+        text = "" if dialogue_hidden else story_step_text(payload, language_index)
         choice_targets = _choice_targets(
             step,
             source=source,
@@ -337,15 +337,6 @@ def main(arguments=None):
     event_count = sum(len(chapter["events"]) for chapter in plan["chapters"])
     print(f"Wrote {event_count} events across {len(plan['chapters'])} chapter(s) to {output}")
     return 0
-
-
-def _localized(payload, index, language_index):
-    if len(payload) <= index or not isinstance(payload[index], list):
-        return ""
-    values = payload[index]
-    if len(values) <= language_index or not isinstance(values[language_index], str):
-        return ""
-    return clean_story_text(values[language_index])
 
 
 def _is_silent_text(text):
