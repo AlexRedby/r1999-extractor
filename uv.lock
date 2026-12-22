@@ -256,7 +256,7 @@ wheels = [
 [[package]]
 name = "durable-file"
 version = "0.1.0"
-source = { git = "https://github.com/AlexRedby/vntts-artifacts.git?rev=0e22c629dde9de070eb7f13c87609e5905277ab9#0e22c629dde9de070eb7f13c87609e5905277ab9" }
+source = { git = "https://github.com/AlexRedby/durable-file.git?rev=c4e136f64958dddfb966441a4804c2d68336ad08#c4e136f64958dddfb966441a4804c2d68336ad08" }
 
 [[package]]
 name = "etcpak"
@@ -672,7 +672,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.24" },
     { name = "platformdirs", specifier = ">=4.3,<5" },
     { name = "unitypy", specifier = ">=1.25,<2" },
-    { name = "vntts-artifacts", extras = ["audio"], git = "https://github.com/AlexRedby/vntts-artifacts.git?rev=d4c234164570c070b6a8e693cc2edc9d93133411" },
+    { name = "vntts-artifacts", extras = ["audio"], git = "https://github.com/AlexRedby/vntts-artifacts.git?rev=2c6147ea90891f069597d8689f063d66b5e24087" },
 ]
 
 [package.metadata.requires-dev]
@@ -958,8 +958,8 @@ wheels = [
 
 [[package]]
 name = "vntts-artifacts"
-version = "0.7.2"
-source = { git = "https://github.com/AlexRedby/vntts-artifacts.git?rev=d4c234164570c070b6a8e693cc2edc9d93133411#d4c234164570c070b6a8e693cc2edc9d93133411" }
+version = "0.7.5"
+source = { git = "https://github.com/AlexRedby/vntts-artifacts.git?rev=2c6147ea90891f069597d8689f063d66b5e24087#2c6147ea90891f069597d8689f063d66b5e24087" }
 dependencies = [
     { name = "durable-file" },
 ]
