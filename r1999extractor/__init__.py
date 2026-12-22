@@ -2,4 +2,4 @@
 
 __version__ = "0.1.0"
 
-STORY_TEXT_POLICY = "positioned-subtitles-v4"
+STORY_TEXT_POLICY = "hidden-directions-v5"

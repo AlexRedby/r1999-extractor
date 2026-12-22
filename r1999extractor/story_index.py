@@ -170,6 +170,21 @@ def story_step_text(payload, language_index):
     return clean_story_text(text)
 
 
+def _hidden_direction(payload, text):
+    # The game can keep a character's name in an unsigned stage direction.
+    kind, style = payload[0], payload[3]
+    if payload[9] is not False:
+        return False
+    if payload[10] is True:
+        return kind in (1, 2)
+    if payload[10] is not False or style != 0:
+        # Styled lines include sung lyrics and character reactions.
+        return False
+    # In ordinary dialogue an unsigned line can also be a quotation or
+    # an interrupted utterance. Only reassign declarative prose there.
+    return kind == 6 or (kind in (1, 2) and text.endswith((".", "。")))
+
+
 def classify_speakable_english(text, chapter):
     if not latin_pattern.search(text):
         return False, "no_latin_text"
@@ -333,15 +348,7 @@ def parse_story_document(
         portrait = payload[13].strip() if isinstance(payload[13], str) else ""
         source_voice_id = payload[14].strip() if isinstance(payload[14], str) else ""
         speaker = _localized(payload[11], language_index) or "Narrator"
-        # Ordinary story steps can retain a name and its secondary label after
-        # the nameplate is disabled. Both labels off also occurs in direct speech.
-        if (
-            payload[0] in (1, 2)
-            and payload[9] is False
-            and payload[10] is True
-            and not portrait
-            and source_voice_id in ("", "0")
-        ):
+        if not portrait and source_voice_id in ("", "0") and _hidden_direction(payload, text):
             speaker = "Narrator"
         display_seconds = None
         if isinstance(payload[1], list) and len(payload[1]) > language_index:

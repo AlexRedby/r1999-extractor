@@ -252,6 +252,46 @@ class StoryIndexTest(unittest.TestCase):
             ("dialogue", "Narcissus", "Narcissus"),
         )
 
+    def test_timed_direction_drops_retained_name_but_keeps_effects_and_context(self):
+        spoken = payload("Actor", "There she is!", voice="321")
+        spoken[0], spoken[3], spoken[9], spoken[10] = 1, 0, True, False
+        direction = payload("Actor", "The bird lands on his head.")
+        direction[0], direction[3], direction[9], direction[10] = 6, 0, False, False
+        steps = [
+            [1, "step", spoken],
+            [2, "step", direction, None, None, [story_audio_cue(501), story_audio_cue(502)]],
+        ]
+        first, second = parse_story_document(
+            ["", "", steps], "json_story_step_24006", group_document=[[[1, 2, ""]], []]
+        )
+        self.assertEqual((first.speaker, first.voice_character), ("Actor", "Actor"))
+        self.assertEqual(
+            (second.kind, second.speaker, second.voice_character),
+            ("narration", "Narrator", "Narrator"),
+        )
+        self.assertEqual(second.previous_text, first.text)
+        self.assertEqual([cue.source_audio_id for cue in second.story_audio_cues], ["501", "502"])
+
+    def test_hidden_names_in_prose_and_character_speech(self):
+        for kind, style, text, portrait, voice, expected in (
+            (1, 0, "His eyes move to the door.", "", "", "Narrator"),
+            (2, 0, "She stops.", "", "0", "Narrator"),
+            (1, 0, '"One last time."', "", "", "Actor"),
+            (1, 0, "Wait—", "", "", "Actor"),
+            (6, 8, "I sing to the stars.", "", "", "Actor"),
+            (6, 1, "Pap.", "", "0", "Actor"),
+            (6, 0, "Here I am.", "", "123", "Actor"),
+            (6, 0, "Here I am.", "1.png", "", "Actor"),
+            (5, 0, "Here I am.", "", "", "Actor"),
+        ):
+            with self.subTest(kind=kind, style=style, text=text, portrait=portrait, voice=voice):
+                row = payload("Actor", text, portrait=portrait, voice=voice)
+                row[0], row[3], row[9], row[10] = kind, style, False, False
+                (line,) = parse_story_document(
+                    ["", "", [[1, "step", row]]], "json_story_step_24006"
+                )
+                self.assertEqual((line.speaker, line.voice_character), (expected, expected))
+
     def test_hidden_name_requires_unambiguous_narration_metadata(self):
         for kind, show_name, show_secondary, portrait, voice, expected in (
             (2, False, True, "", "0", "Narrator"),
