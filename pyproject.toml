@@ -58,4 +58,4 @@ line-length = 100
 select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.uv.sources]
-vntts-artifacts = { git = "https://github.com/AlexRedby/vntts-artifacts.git", rev = "b53ff8da03e91204590c077244e580baccffa594" }
+vntts-artifacts = { git = "https://github.com/AlexRedby/vntts-artifacts.git", rev = "683d82212f11c47416ce027fbbcb56dde299eacf" }
